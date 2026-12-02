@@ -1,0 +1,2574 @@
+(() => {
+  'use strict';
+
+  /* ==================== PRODUCT TYPE PROFILES ==================== */
+  const TYPES = {
+    shoes: {
+      id: 'shoes', label: 'Shoes', icon: '👟', prefix: 'SH', folder: 'Shoes',
+      unit: 'pair', units: 'pairs', defaultMode: 'sized', defaultPreset: 'eu',
+      cats: ['Sneakers', 'Loafers', 'Dress Shoes', 'Boots', 'Sandals', 'Heels', 'Flats', 'Slippers', 'Sports', 'Kids Shoes'],
+      slots: [
+        { id: 'side', label: 'Side' },
+        { id: 'top', label: 'Top' },
+        { id: 'sole', label: 'Sole' },
+        { id: 'pair', label: 'Pair' }
+      ]
+    },
+    ties: {
+      id: 'ties', label: 'Ties', icon: '👔', prefix: 'TI', folder: 'Ties',
+      unit: 'pc', units: 'pcs', defaultMode: 'onesize', defaultPreset: 'alpha',
+      cats: ['Necktie', 'Bow Tie', 'Pocket Square', 'Tie Set', 'Tie Clip', 'Ascot'],
+      slots: [
+        { id: 'full', label: 'Full View' },
+        { id: 'pattern', label: 'Pattern / Knot' },
+        { id: 'label', label: 'Back / Label' },
+        { id: 'box', label: 'Box / Set' }
+      ]
+    },
+    belts: {
+      id: 'belts', label: 'Belts', icon: '🪢', prefix: 'BL', folder: 'Belts',
+      unit: 'pc', units: 'pcs', defaultMode: 'sized', defaultPreset: 'belt_cm',
+      cats: ['Leather Belt', 'Dress Belt', 'Casual Belt', 'Braided Belt', 'Reversible Belt', 'Suspenders'],
+      slots: [
+        { id: 'buckle', label: 'Buckle' },
+        { id: 'full', label: 'Full Belt' },
+        { id: 'strap', label: 'Strap Detail' },
+        { id: 'stamp', label: 'Size Stamp' }
+      ]
+    },
+    jewelry: {
+      id: 'jewelry', label: 'Bracelets', icon: '⌚', prefix: 'JW', folder: 'Bracelets-Jewelry',
+      unit: 'pc', units: 'pcs', defaultMode: 'onesize', defaultPreset: 'bracelet_cm',
+      cats: ['Bracelet', 'Watch', 'Cufflinks', 'Ring', 'Necklace', 'Earrings', 'Lapel Pin'],
+      slots: [
+        { id: 'front', label: 'Front' },
+        { id: 'clasp', label: 'Clasp / Back' },
+        { id: 'detail', label: 'Close-up' },
+        { id: 'box', label: 'Box / Worn' }
+      ]
+    },
+    bags: {
+      id: 'bags', label: 'Bags', icon: '👜', prefix: 'BG', folder: 'Bags-Wallets',
+      unit: 'pc', units: 'pcs', defaultMode: 'onesize', defaultPreset: 'alpha',
+      cats: ['Wallet', 'Cardholder', 'Handbag', 'Crossbody', 'Briefcase', 'Backpack', 'Clutch', 'Luggage'],
+      slots: [
+        { id: 'front', label: 'Front' },
+        { id: 'inside', label: 'Inside' },
+        { id: 'back', label: 'Side / Back' },
+        { id: 'logo', label: 'Logo / Tag' }
+      ]
+    },
+    accessories: {
+      id: 'accessories', label: 'Other', icon: '🕶️', prefix: 'AC', folder: 'Accessories',
+      unit: 'pc', units: 'pcs', defaultMode: 'onesize', defaultPreset: 'alpha',
+      cats: ['Sunglasses', 'Hat / Cap', 'Scarf', 'Gloves', 'Socks', 'Umbrella', 'Keychain', 'Gift Set', 'Other'],
+      slots: [
+        { id: 'front', label: 'Front' },
+        { id: 'back', label: 'Back' },
+        { id: 'detail', label: 'Detail' },
+        { id: 'tag', label: 'Tag / Box' }
+      ]
+    }
+  };
+
+  const BUILTIN_TYPE_ORDER = ['shoes', 'ties', 'belts', 'jewelry', 'bags', 'accessories'];
+  const TYPE_ORDER = [...BUILTIN_TYPE_ORDER];
+  const BUILTIN_TYPES = new Set(BUILTIN_TYPE_ORDER);
+  const TYPE_ICONS = ['👕', '🧥', '👖', '🧦', '🧢', '🕶️', '🧴', '💍', '⌚', '🎒', '🧤', '🧣', '👠', '👞', '📦', '✨'];
+
+  // User-defined taxonomy (persisted in localStorage + exported in backup.json)
+  let customTaxonomy = { types: [], cats: {} };
+
+  function loadTaxonomy() {
+    try {
+      const raw = localStorage.getItem('stockstudio_taxonomy');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        customTaxonomy = {
+          types: Array.isArray(parsed.types) ? parsed.types : [],
+          cats: parsed.cats && typeof parsed.cats === 'object' ? parsed.cats : {}
+        };
+      }
+    } catch (e) {}
+    applyTaxonomy();
+  }
+
+  function saveTaxonomy() {
+    try { localStorage.setItem('stockstudio_taxonomy', JSON.stringify(customTaxonomy)); } catch (e) {}
+    applyTaxonomy();
+  }
+
+  function applyTaxonomy() {
+    // Reset dynamic entries while preserving built-ins
+    for (const k of Object.keys(TYPES)) {
+      if (!BUILTIN_TYPES.has(k)) delete TYPES[k];
+    }
+    TYPE_ORDER.length = 0;
+    TYPE_ORDER.push(...BUILTIN_TYPE_ORDER);
+
+    for (const ct of customTaxonomy.types) {
+      if (!ct || !ct.id || BUILTIN_TYPES.has(ct.id)) continue;
+      TYPES[ct.id] = {
+        id: ct.id,
+        label: ct.label || ct.id,
+        icon: ct.icon || '📦',
+        prefix: ct.prefix || 'IT',
+        folder: ct.folder || cleanCode(ct.label || ct.id) || 'Custom',
+        unit: ct.unit === 'pair' ? 'pair' : 'pc',
+        units: ct.unit === 'pair' ? 'pairs' : 'pcs',
+        defaultMode: ct.defaultMode === 'sized' ? 'sized' : 'onesize',
+        defaultPreset: SIZE_PRESETS[ct.defaultPreset] ? ct.defaultPreset : 'alpha',
+        cats: Array.isArray(ct.cats) ? [...ct.cats] : [],
+        slots: Array.isArray(ct.slots) && ct.slots.length
+          ? ct.slots
+          : [{ id: 'front', label: 'Front' }, { id: 'back', label: 'Back' }, { id: 'detail', label: 'Detail' }, { id: 'tag', label: 'Tag / Box' }],
+        custom: true
+      };
+      TYPE_ORDER.push(ct.id);
+    }
+  }
+
+  function categoriesForType(typeId) {
+    const t = typeOf(typeId);
+    const saved = customTaxonomy.cats[typeId] || [];
+    const fromProducts = [...mem.values()].filter((p) => p.type === typeId).map((p) => p.category);
+    return uniq([...t.cats, ...saved, ...fromProducts]);
+  }
+
+  function addCustomCategory(typeId, name) {
+    const clean = String(name || '').trim();
+    if (!clean) return false;
+    const existing = categoriesForType(typeId);
+    if (existing.some((c) => c.toLowerCase() === clean.toLowerCase())) return false;
+    if (!Array.isArray(customTaxonomy.cats[typeId])) customTaxonomy.cats[typeId] = [];
+    customTaxonomy.cats[typeId].push(clean);
+    saveTaxonomy();
+    return true;
+  }
+
+  function removeCustomCategory(typeId, name) {
+    const list = customTaxonomy.cats[typeId];
+    if (!Array.isArray(list)) return;
+    customTaxonomy.cats[typeId] = list.filter((c) => c.toLowerCase() !== name.toLowerCase());
+    if (!customTaxonomy.cats[typeId].length) delete customTaxonomy.cats[typeId];
+    saveTaxonomy();
+  }
+
+  function removeCustomType(typeId) {
+    customTaxonomy.types = customTaxonomy.types.filter((t) => t.id !== typeId);
+    delete customTaxonomy.cats[typeId];
+    if (cur.type === typeId) cur.type = 'accessories';
+    if (invTypeFilter === typeId) invTypeFilter = '';
+    saveTaxonomy();
+  }
+
+  const SIZE_PRESETS = {
+    eu: { label: 'EU Shoes', sizes: ['36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46'] },
+    us: { label: 'US Shoes', sizes: ['6', '6.5', '7', '7.5', '8', '8.5', '9', '9.5', '10', '10.5', '11', '12', '13'] },
+    uk: { label: 'UK Shoes', sizes: ['4', '5', '6', '7', '8', '9', '10', '11', '12'] },
+    belt_cm: { label: 'Belt cm', sizes: ['80', '85', '90', '95', '100', '105', '110', '115', '120'] },
+    belt_in: { label: 'Belt in', sizes: ['30', '32', '34', '36', '38', '40', '42', '44'] },
+    bracelet_cm: { label: 'Wrist cm', sizes: ['16cm', '17cm', '18cm', '19cm', '20cm', '21cm', '22cm'] },
+    alpha: { label: 'S–XXL', sizes: ['XS', 'S', 'M', 'L', 'XL', 'XXL'] }
+  };
+
+  const GENDERS = ['Unisex', 'Men', 'Women', 'Kids'];
+  const DEFAULT_MATERIALS = [
+    'Leather', 'Suede', 'Silk', 'Cotton', 'Wool', 'Linen', 'Polyester',
+    'Stainless Steel', 'Gold-Plated', 'Silver', 'Beaded', 'Canvas', 'Mesh', 'Rubber', 'Synthetic'
+  ];
+
+  const TEXT_FIELDS = ['name', 'sku', 'category', 'brand', 'price', 'costPrice', 'location', 'barcode', 'material', 'condition', 'notes'];
+
+  /* ==================== HELPERS ==================== */
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const cleanCode = (s) => String(s || '').trim().replace(/[^\p{L}\p{N}._-]+/gu, '-').replace(/^-+|-+$/g, '');
+  const uniq = (a) => [...new Map(a.filter(Boolean).map((x) => [x.toLowerCase(), x])).values()];
+  const num = (v) => { const n = parseFloat(String(v || '').replace(/[^\d.-]/g, '')); return Number.isFinite(n) ? n : NaN; };
+  const stamp = () => new Date().toISOString().slice(0, 10);
+  const typeOf = (id) => TYPES[id] || TYPES.accessories;
+
+  function mkVariant(color = '') {
+    return { color, qty: 1, sizes: [], photos: {}, aiSlots: [] };
+  }
+
+  function blankDraft(typeId = 'shoes') {
+    const t = typeOf(typeId);
+    return {
+      type: t.id,
+      sizeMode: t.defaultMode,
+      preset: t.defaultPreset,
+      name: '', sku: '', skuManual: false,
+      category: '', brand: '', price: '', costPrice: '',
+      location: '', barcode: '', gender: '', material: '', condition: '', notes: '',
+      variants: [mkVariant('')],
+      vi: 0,
+      orig: null
+    };
+  }
+
+  function nextAutoSku(typeId, excludeSku = null, productName = '') {
+    const used = new Set([...mem.keys()].filter((k) => k !== excludeSku).map((k) => k.toLowerCase()));
+    const fromName = cleanCode(productName);
+    if (fromName) {
+      if (!used.has(fromName.toLowerCase())) return fromName;
+      let n = 2;
+      while (used.has(`${fromName}-${n}`.toLowerCase())) n++;
+      return `${fromName}-${n}`;
+    }
+    const prefix = typeOf(typeId).prefix;
+    let n = 1;
+    while (used.has(`${prefix}-${String(n).padStart(3, '0')}`.toLowerCase())) n++;
+    return `${prefix}-${String(n).padStart(3, '0')}`;
+  }
+
+  function variantUnits(v, sizeMode) {
+    if (sizeMode === 'onesize') return Math.max(0, Math.floor(Number(v.qty) || 0));
+    return (v.sizes || []).reduce((acc, s) => acc + Math.max(0, Math.floor(Number(s.qty) || 0)), 0);
+  }
+
+  function productUnits(p) {
+    return (p.variants || []).reduce((acc, v) => acc + variantUnits(v, p.sizeMode || 'sized'), 0);
+  }
+
+  function allPhotosOf(p) {
+    const out = [];
+    for (const v of p.variants || []) {
+      for (const [slot, blob] of Object.entries(v.photos || {})) {
+        if (blob) out.push({ variant: v, slot, blob });
+      }
+    }
+    return out;
+  }
+
+  function slotOrderFor(p, v) {
+    const base = typeOf(p.type).slots.map((s) => s.id);
+    const extras = Object.keys(v.photos || {}).filter((k) => !base.includes(k)).sort();
+    return [...base, ...extras];
+  }
+
+  function slotLabel(typeId, slotId) {
+    const found = typeOf(typeId).slots.find((s) => s.id === slotId);
+    if (found) return found.label;
+    if (slotId.startsWith('extra-')) return 'Extra ' + slotId.slice(6);
+    return slotId.charAt(0).toUpperCase() + slotId.slice(1);
+  }
+
+  function normalizeRecord(raw) {
+    const p = { ...raw };
+    if (!p.name) { p.name = p.sku || 'Untitled'; }
+    if (!p.type || !TYPES[p.type]) {
+      p.type = inferTypeFromCategory(p.category) || 'shoes';
+    }
+    for (const k of TEXT_FIELDS) p[k] = p[k] != null ? String(p[k]) : '';
+    p.gender = p.gender || '';
+    if (!Array.isArray(p.variants) || !p.variants.length) {
+      p.variants = [{ color: '', qty: 1, sizes: p.sizes || [], photos: p.photos || {}, aiSlots: [] }];
+    } else {
+      p.variants = p.variants.map((v) => ({
+        color: v.color || '',
+        qty: v.qty != null ? Number(v.qty) : ((v.sizes && v.sizes.length) ? v.sizes.reduce((a, s) => a + (Number(s.qty) || 0), 0) : 1),
+        sizes: Array.isArray(v.sizes) ? v.sizes.map((s) => ({ size: String(s.size), qty: Math.max(0, Number(s.qty) || 0) })) : [],
+        photos: v.photos && typeof v.photos === 'object' ? { ...v.photos } : {},
+        aiSlots: Array.isArray(v.aiSlots) ? [...v.aiSlots] : []
+      }));
+    }
+    if (!p.sizeMode) {
+      const hasSized = p.variants.some((v) => v.sizes.length > 0 && !(v.sizes.length === 1 && v.sizes[0].size.toLowerCase() === 'one size'));
+      p.sizeMode = hasSized ? 'sized' : typeOf(p.type).defaultMode;
+    }
+    p.ts = p.ts || Date.now();
+    return p;
+  }
+
+  function inferTypeFromCategory(cat) {
+    const c = String(cat || '').toLowerCase();
+    if (!c) return null;
+    for (const id of TYPE_ORDER) {
+      if (TYPES[id].cats.some((x) => x.toLowerCase() === c)) return id;
+    }
+    if (/tie|bow|pocket|cravat|ascot/.test(c)) return 'ties';
+    if (/belt|suspend/.test(c)) return 'belts';
+    if (/brace|watch|ring|cuff|neck|ear|jewel|chain/.test(c)) return 'jewelry';
+    if (/bag|wallet|clutch|card|brief|back|luggage/.test(c)) return 'bags';
+    if (/shoe|sneak|boot|sandal|heel|flat|loafer|slipper/.test(c)) return 'shoes';
+    return 'accessories';
+  }
+
+  function hasDraftData(c) {
+    const anyText = ['name', 'category', 'brand', 'price', 'costPrice', 'location', 'barcode', 'material', 'condition', 'notes'].some((k) => String(c[k] || '').trim());
+    if (anyText || c.gender || c.skuManual) return true;
+    if (c.variants.length > 1) return true;
+    return c.variants.some((v) => v.color.trim() || v.sizes.length > 0 || Object.keys(v.photos).length > 0);
+  }
+
+  function sortSizes(arr) {
+    const alphaRank = { XXS: 1, XS: 2, S: 3, M: 4, L: 5, XL: 6, XXL: 7, XXXL: 8, OS: 9 };
+    arr.sort((a, b) => {
+      const ra = alphaRank[a.size.toUpperCase()], rb = alphaRank[b.size.toUpperCase()];
+      if (ra && rb) return ra - rb;
+      const na = parseFloat(a.size), nb = parseFloat(b.size);
+      if (!Number.isNaN(na) && !Number.isNaN(nb) && na !== nb) return na - nb;
+      return a.size.localeCompare(b.size, undefined, { numeric: true });
+    });
+  }
+
+  /* ==================== SETTINGS ==================== */
+  const DEFAULT_SETTINGS = {
+    currency: '',
+    photoQuality: '1600:0.85',
+    photoFolders: 'by-type',
+    wooBaseUrl: '',
+    aiKey: '',
+    aiModel: 'gemini-nano-banana-2.1',
+    aiStyle: 'white'
+  };
+  let settings = { ...DEFAULT_SETTINGS };
+
+  function loadSettings() {
+    try {
+      const raw = localStorage.getItem('stockstudio_settings');
+      if (raw) settings = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    } catch (e) {}
+  }
+
+  function saveSettings() {
+    try { localStorage.setItem('stockstudio_settings', JSON.stringify(settings)); } catch (e) {}
+  }
+
+  function formatMoney(v) {
+    if (v === '' || v == null) return '';
+    return settings.currency ? `${settings.currency}${v}` : String(v);
+  }
+
+  /* ==================== THEME (3-STATE, META COLOR-SCHEME) ==================== */
+  function getStoredTheme() {
+    try {
+      const v = localStorage.getItem('color-scheme');
+      return (v === 'light' || v === 'dark') ? v : 'system';
+    } catch (e) { return 'system'; }
+  }
+
+  function applyTheme(mode, persist = true) {
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    if (meta) meta.content = mode === 'system' ? 'light dark' : mode;
+    if (persist) {
+      try {
+        if (mode === 'system') localStorage.removeItem('color-scheme');
+        else localStorage.setItem('color-scheme', mode);
+      } catch (e) {}
+    }
+    renderThemeButtons();
+  }
+
+  function renderThemeButtons() {
+    const mode = getStoredTheme();
+    const sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    document.querySelectorAll('#theme-seg [data-theme]').forEach((btn) => {
+      const t = btn.dataset.theme;
+      btn.classList.toggle('on', t === mode);
+      btn.setAttribute('aria-checked', String(t === mode));
+      if (t === 'system') {
+        btn.textContent = `System (${sysDark ? 'Dark' : 'Light'})`;
+      }
+    });
+  }
+
+  window.addEventListener('storage', (e) => {
+    if (e.key === 'color-scheme') applyTheme(getStoredTheme(), false);
+  });
+
+  /* ==================== STATE & STORAGE (INDEXEDDB) ==================== */
+  let idb = null;
+  const mem = new Map();
+  let cur = blankDraft('shoes');
+  let activeTab = 'capture';
+  let invTypeFilter = '';
+  let slotUrls = [];
+  const thumbCache = new Map();
+  let draftTimer = null;
+  let storageWarned = false;
+  let lightboxState = null; // { slotId, url }
+
+  const V = () => cur.variants[cur.vi];
+
+  function openDB() {
+    return new Promise((resolve) => {
+      try {
+        const req = indexedDB.open('shoestock', 1);
+        req.onupgradeneeded = () => {
+          if (!req.result.objectStoreNames.contains('p')) {
+            req.result.createObjectStore('p', { keyPath: 'sku' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+        req.onblocked = () => resolve(null);
+      } catch (e) { resolve(null); }
+    });
+  }
+
+  function idbTx(mode, fn) {
+    return new Promise((res, rej) => {
+      const tx = idb.transaction('p', mode);
+      const r = fn(tx.objectStore('p'));
+      tx.oncomplete = () => res(r && r.result);
+      tx.onerror = tx.onabort = () => rej(tx.error);
+    });
+  }
+
+  function dropThumb(sku) {
+    const c = thumbCache.get(sku);
+    if (c) { URL.revokeObjectURL(c.url); thumbCache.delete(sku); }
+  }
+
+  function warnStorage() {
+    if (!storageWarned) {
+      storageWarned = true;
+      showToast('Device storage is full or unavailable. Export a ZIP backup now.');
+    }
+  }
+
+  async function dbPut(record) {
+    mem.set(record.sku, record);
+    if (idb) {
+      try { await idbTx('readwrite', (s) => s.put(record)); } catch (e) { warnStorage(); }
+    }
+  }
+
+  async function dbDelete(sku) {
+    mem.delete(sku);
+    dropThumb(sku);
+    if (idb) {
+      try { await idbTx('readwrite', (s) => s.delete(sku)); } catch (e) { warnStorage(); }
+    }
+  }
+
+  async function saveDraft() {
+    if (!idb) return;
+    try {
+      if (hasDraftData(cur)) {
+        await idbTx('readwrite', (s) => s.put({ sku: '__draft__', cur }));
+      } else {
+        await idbTx('readwrite', (s) => s.delete('__draft__'));
+      }
+    } catch (e) { warnStorage(); }
+  }
+
+  function markDirty() {
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(saveDraft, 250);
+  }
+
+  function flushDraft() {
+    clearTimeout(draftTimer);
+    saveDraft();
+  }
+
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flushDraft(); });
+  window.addEventListener('pagehide', flushDraft);
+  window.addEventListener('beforeunload', (e) => {
+    if (!idb && hasDraftData(cur)) { e.preventDefault(); e.returnValue = ''; }
+  });
+
+  /* ==================== TOASTS (POPOVER MANUAL + SR FALLBACK) ==================== */
+  const hasPopover = 'popover' in HTMLElement.prototype;
+
+  function showToast(text, duration = 3600) {
+    const region = $('#toast-region');
+    // Remove previous toast to keep mobile screen clean
+    region.querySelectorAll('.toast').forEach((el) => dismissToast(el));
+
+    const el = document.createElement('div');
+    el.className = 'toast';
+    if (hasPopover) el.setAttribute('popover', 'manual');
+    const span = document.createElement('span');
+    span.textContent = text;
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'toast-close';
+    closeBtn.setAttribute('aria-label', 'Dismiss notification');
+    closeBtn.textContent = '✕';
+    closeBtn.addEventListener('click', () => dismissToast(el));
+    el.append(span, closeBtn);
+    region.appendChild(el);
+
+    if (hasPopover) {
+      try { el.showPopover(); } catch (e) {}
+    }
+
+    if (typeof document.ariaNotify === 'function') {
+      try { document.ariaNotify(text); } catch (e) {}
+    } else {
+      const sr = $('#sr-announce');
+      sr.textContent = '';
+      setTimeout(() => { sr.textContent = text; }, 30);
+    }
+
+    let timer = null;
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (el.contains(document.activeElement)) return;
+        dismissToast(el);
+      }, duration);
+    };
+    el.addEventListener('focusin', () => clearTimeout(timer));
+    el.addEventListener('focusout', arm);
+    arm();
+  }
+
+  function dismissToast(el) {
+    if (!el || !el.isConnected) return;
+    if (hasPopover) {
+      try { el.hidePopover(); } catch (e) {}
+    }
+    el.remove();
+  }
+
+  /* ==================== NATIVE <dialog> HELPERS ==================== */
+  function confirmDialog(message, { title = 'Confirm', okText = 'OK', danger = false } = {}) {
+    return new Promise((resolve) => {
+      const dlg = $('#dlg-confirm');
+      $('#dlg-confirm-title').textContent = title;
+      $('#dlg-confirm-msg').textContent = message;
+      const okBtn = $('#dlg-confirm-ok');
+      okBtn.textContent = okText;
+      okBtn.className = danger ? 'btn btn-danger' : 'btn btn-primary';
+      const onClose = () => {
+        const val = dlg.returnValue;
+        dlg.returnValue = '';
+        resolve(val === 'ok');
+      };
+      dlg.addEventListener('close', onClose, { once: true });
+      dlg.showModal();
+    });
+  }
+
+  // Progressive enhancement fallback for dialog[closedby="any"] where unsupported
+  if (!('closedBy' in HTMLDialogElement.prototype)) {
+    const isOutside = (e, dlg) => {
+      const r = dlg.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    document.querySelectorAll('dialog[closedby="any"]').forEach((dlg) => {
+      let pressedOut = false;
+      dlg.addEventListener('pointerdown', (e) => { pressedOut = isOutside(e, dlg); });
+      dlg.addEventListener('pointerup', (e) => { if (pressedOut && isOutside(e, dlg)) dlg.close(); });
+    });
+  }
+
+  /* ==================== IMAGE COMPRESSION & BARCODE ==================== */
+  async function shrinkPhoto(file) {
+    const [maxDimStr, qualStr] = (settings.photoQuality || '1600:0.85').split(':');
+    const maxDim = parseInt(maxDimStr, 10) || 1600;
+    const quality = parseFloat(qualStr) || 0.85;
+    const bm = await createImageBitmap(file);
+    const scale = Math.min(1, maxDim / Math.max(bm.width, bm.height));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(bm.width * scale));
+    c.height = Math.max(1, Math.round(bm.height * scale));
+    c.getContext('2d').drawImage(bm, 0, 0, c.width, c.height);
+    if (bm.close) bm.close();
+    return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('toBlob failed'))), 'image/jpeg', quality));
+  }
+
+  async function decodeBarcodeFromFile(file) {
+    // 1. Try native BarcodeDetector first if available (instant)
+    if ('BarcodeDetector' in window) {
+      try {
+        const bm = await createImageBitmap(file);
+        const res = await new BarcodeDetector().detect(bm);
+        if (bm.close) bm.close();
+        if (res && res[0] && res[0].rawValue) return res[0].rawValue.trim();
+      } catch (e) {}
+    }
+    // 2. Offline ZXing fallback (bundled locally in APK + PWA)
+    if (window.ZXing) {
+      let url;
+      try {
+        const Z = window.ZXing;
+        const hints = new Map();
+        hints.set(Z.DecodeHintType.TRY_HARDER, true);
+        hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [
+          Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.EAN_8,
+          Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.UPC_E,
+          Z.BarcodeFormat.CODE_128, Z.BarcodeFormat.CODE_39,
+          Z.BarcodeFormat.QR_CODE
+        ]);
+        url = URL.createObjectURL(await shrinkPhoto(file));
+        const result = await new Z.BrowserMultiFormatReader(hints).decodeFromImageUrl(url);
+        return result && result.getText ? result.getText().trim() : null;
+      } catch (e) {
+        return null;
+      } finally {
+        if (url) URL.revokeObjectURL(url);
+      }
+    }
+    return null;
+  }
+
+  /* ==================== RENDERING ==================== */
+  function setTab(tab) {
+    activeTab = tab;
+    const isCap = tab === 'capture';
+    $('#view-capture').hidden = !isCap;
+    $('#view-inventory').hidden = isCap;
+    $('#tab-capture').classList.toggle('active', isCap);
+    $('#tab-inventory').classList.toggle('active', !isCap);
+    $('#tab-capture').setAttribute('aria-current', isCap ? 'page' : 'false');
+    $('#tab-inventory').setAttribute('aria-current', !isCap ? 'page' : 'false');
+    if (!isCap) renderInventory();
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+
+  function renderHeaderStats() {
+    const all = [...mem.values()];
+    const totalUnits = all.reduce((a, p) => a + productUnits(p), 0);
+    $('#hdr-stats').textContent = `${all.length} product${all.length === 1 ? '' : 's'} · ${totalUnits} in stock`;
+    $('#tab-count').textContent = all.length;
+  }
+
+  function findDuplicateBySku(sku, excludeSku = null) {
+    const target = cleanCode(sku).toLowerCase();
+    if (!target) return null;
+    for (const p of mem.values()) {
+      if (p.sku === excludeSku) continue;
+      if (String(p.sku || '').toLowerCase() === target) return p;
+    }
+    return null;
+  }
+
+  function renderSkuDuplicateWarning() {
+    const box = $('#sku-dup-warn');
+    const dup = findDuplicateBySku(cur.sku, cur.orig);
+    if (!dup) {
+      box.hidden = true;
+      box.dataset.dupSku = '';
+      return;
+    }
+    const t = typeOf(dup.type);
+    const qty = productUnits(dup);
+    const info = [dup.name, dup.brand, `${qty} ${qty === 1 ? t.unit : t.units}`].filter(Boolean).join(' · ');
+    $('#sku-dup-text').textContent = `⚠ SKU "${dup.sku}" already exists (${info})`;
+    box.dataset.dupSku = dup.sku;
+    box.hidden = false;
+  }
+
+  function renderMargin() {
+    const pill = $('#margin-pill');
+    const p = num(cur.price), c = num(cur.costPrice);
+    if (!Number.isNaN(p) && !Number.isNaN(c) && p > 0) {
+      const profit = p - c;
+      const pct = Math.round((profit / p) * 100);
+      pill.hidden = false;
+      pill.classList.toggle('neg', profit < 0);
+      pill.textContent = `Profit: ${profit >= 0 ? '+' : ''}${formatMoney(profit.toFixed(2))} (${pct}% margin)`;
+    } else {
+      pill.hidden = true;
+    }
+  }
+
+  function renderCapture() {
+    const t = typeOf(cur.type);
+    const v = V();
+
+    // Edit banner
+    const eb = $('#edit-banner');
+    if (cur.orig) {
+      eb.hidden = false;
+      $('#edit-banner-title').textContent = `Editing: ${cur.name || cur.orig}`;
+      $('#edit-banner-sku').textContent = `SKU ${cur.orig}`;
+      $('#btn-save').textContent = 'Update Product';
+      $('#btn-clear').textContent = 'Cancel';
+    } else {
+      eb.hidden = true;
+      $('#btn-save').textContent = 'Save & Next Product';
+      $('#btn-clear').textContent = 'Clear';
+    }
+
+    // Type selector pills (+ Add Type card)
+    $('#type-grid').innerHTML = TYPE_ORDER.map((id) => {
+      const item = TYPES[id];
+      const on = cur.type === id;
+      return `<button type="button" class="type-pill ${on ? 'on' : ''}" role="radio" aria-checked="${on}" data-type="${esc(id)}">
+        <span class="t-ico" aria-hidden="true">${esc(item.icon)}</span>
+        <span class="t-lbl">${esc(item.label)}</span>
+      </button>`;
+    }).join('') + `<button type="button" class="type-pill type-pill-add" id="btn-grid-add-type" aria-label="Add new product type">
+      <span class="t-ico" aria-hidden="true">＋</span>
+      <span class="t-lbl">Add Type</span>
+    </button>`;
+
+    // Form fields (auto-form SKU from product name unless manually entered)
+    if (!cur.skuManual && !cur.orig) {
+      cur.sku = cur.name.trim() ? nextAutoSku(cur.type, null, cur.name) : '';
+    }
+    $('#f-name').value = cur.name;
+    $('#f-sku').value = cur.sku;
+    $('#f-category').value = cur.category;
+    $('#f-category').placeholder = (categoriesForType(cur.type)[0] || 'Category') + '…';
+    $('#f-brand').value = cur.brand;
+    $('#f-price').value = cur.price;
+    $('#f-cost').value = cur.costPrice;
+    $('#f-location').value = cur.location;
+    $('#f-barcode').value = cur.barcode;
+    $('#f-material').value = cur.material;
+    $('#f-condition').value = cur.condition;
+    $('#f-notes').value = cur.notes;
+    renderSkuDuplicateWarning();
+    renderMargin();
+
+    // Quick-tap category chips for current type
+    const typeCats = categoriesForType(cur.type);
+    $('#cat-chips').innerHTML = typeCats.map((c) => {
+      const on = cur.category.trim().toLowerCase() === c.toLowerCase();
+      return `<button type="button" class="chip ${on ? 'on' : ''}" data-pick-cat="${esc(c)}">${esc(c)}</button>`;
+    }).join('');
+
+    // Gender chips
+    $('#gender-chips').innerHTML = GENDERS.map((g) =>
+      `<button type="button" class="chip ${cur.gender === g ? 'on' : ''}" data-gender="${esc(g)}">${esc(g)}</button>`
+    ).join('');
+
+    // Datalists
+    const P = [...mem.values()];
+    $('#dl-cats').innerHTML = typeCats.map((c) => `<option value="${esc(c)}">`).join('');
+    $('#dl-brands').innerHTML = uniq(P.map((p) => p.brand)).map((b) => `<option value="${esc(b)}">`).join('');
+    $('#dl-locs').innerHTML = uniq(P.map((p) => p.location)).map((l) => `<option value="${esc(l)}">`).join('');
+    $('#dl-materials').innerHTML = uniq([...DEFAULT_MATERIALS, ...P.map((p) => p.material)]).map((m) => `<option value="${esc(m)}">`).join('');
+
+    // Variants
+    $('#var-chips').innerHTML = cur.variants.map((vr, i) => {
+      const cnt = variantUnits(vr, cur.sizeMode);
+      const label = vr.color.trim() || (cur.variants.length === 1 ? 'Default' : `Variant ${i + 1}`);
+      return `<button type="button" class="chip ${i === cur.vi ? 'on' : ''}" data-vi="${i}">${esc(label)} · ${cnt}</button>`;
+    }).join('');
+    $('#f-color').value = v.color;
+    $('#btn-rm-var').hidden = cur.variants.length <= 1;
+
+    const tagName = v.color.trim() ? `— ${v.color.trim()}` : '';
+    $('#lbl-stock-for').textContent = tagName;
+    $('#lbl-photo-for').textContent = tagName;
+
+    // Sizing Mode
+    const isOne = cur.sizeMode === 'onesize';
+    $('#mode-onesize').classList.toggle('on', isOne);
+    $('#mode-sized').classList.toggle('on', !isOne);
+    $('#box-onesize').hidden = !isOne;
+    $('#box-sized').hidden = isOne;
+
+    if (isOne) {
+      $('#os-qty').value = Math.max(0, Math.floor(Number(v.qty) || 0));
+      $('#onesize-unit-hint').textContent = `Counted in ${t.units} (no size breakdown needed)`;
+    } else {
+      renderSizedPanel(t, v);
+    }
+
+    renderPhotoGrid(t, v);
+    renderHeaderStats();
+  }
+
+  function renderSizedPanel(t, v) {
+    // Preset tabs
+    const presetOrder = cur.type === 'belts'
+      ? ['belt_cm', 'belt_in', 'alpha']
+      : cur.type === 'jewelry'
+        ? ['bracelet_cm', 'alpha']
+        : cur.type === 'shoes'
+          ? ['eu', 'us', 'uk']
+          : uniq([t.defaultPreset, 'alpha', 'eu', 'belt_cm', 'belt_in', 'bracelet_cm']);
+    if (!SIZE_PRESETS[cur.preset]) cur.preset = presetOrder[0];
+
+    $('#preset-tabs').innerHTML = presetOrder.map((pid) =>
+      `<button type="button" class="chip ${cur.preset === pid ? 'on' : ''}" data-preset="${pid}">${esc(SIZE_PRESETS[pid].label)}</button>`
+    ).join('');
+
+    const qtyMap = new Map(v.sizes.map((s) => [s.size.toLowerCase(), s.qty]));
+    $('#size-grid').innerHTML = SIZE_PRESETS[cur.preset].sizes.map((sz) => {
+      const q = qtyMap.get(sz.toLowerCase()) || 0;
+      return `<button type="button" class="sz-pill ${q > 0 ? 'has' : ''}" data-qsize="${esc(sz)}">
+        ${esc(sz)}${q > 0 ? `<span class="sz-badge">${q}</span>` : ''}
+      </button>`;
+    }).join('');
+
+    const total = v.sizes.reduce((a, s) => a + s.qty, 0);
+    $('#selected-sizes').innerHTML = v.sizes.length
+      ? v.sizes.map((s, i) => `
+          <div class="sz-row">
+            <span>Size <strong>${esc(s.size)}</strong></span>
+            <span class="sz-ctrl">
+              <button type="button" data-sd="${i}" data-step="-1" aria-label="Decrease">−</button>
+              <span class="sz-n">${s.qty}</span>
+              <button type="button" data-sd="${i}" data-step="1" aria-label="Increase">+</button>
+              <button type="button" data-srm="${i}" aria-label="Remove size">✕</button>
+            </span>
+          </div>`).join('') + `<p class="mut" style="margin:8px 0 0"><strong>${total}</strong> ${total === 1 ? t.unit : t.units} in this variant</p>`
+      : `<p class="mut" style="margin:6px 0 0">No sizes added yet — tap sizes above or type a custom size.</p>`;
+
+    const canCopy = !v.sizes.length && cur.variants.some((ov, idx) => idx !== cur.vi && ov.sizes.length > 0);
+    $('#btn-copy-sizes').hidden = !canCopy;
+  }
+
+  function renderPhotoGrid(t, v) {
+    slotUrls.forEach((u) => URL.revokeObjectURL(u));
+    slotUrls = [];
+    const aiSet = new Set(v.aiSlots || []);
+
+    const ids = slotOrderFor(cur, v);
+    const cards = ids.map((slotId) => {
+      const blob = v.photos[slotId];
+      const lbl = slotLabel(cur.type, slotId);
+      if (blob) {
+        const u = URL.createObjectURL(blob);
+        slotUrls.push(u);
+        return `<div class="slot has" data-preview="${esc(slotId)}" role="button" tabindex="0" style="background-image:url(${u})" aria-label="View ${esc(lbl)} photo">
+          ${aiSet.has(slotId) ? '<span class="slot-ai-tag">AI</span>' : ''}
+          <button type="button" class="slot-x" data-px="${esc(slotId)}" aria-label="Remove ${esc(lbl)} photo">✕</button>
+          <span class="slot-lbl">✓ ${esc(lbl)}</span>
+        </div>`;
+      }
+      return `<label class="slot" data-slot="${esc(slotId)}">
+        <span aria-hidden="true" style="font-size:20px">📷</span>
+        <span class="slot-lbl">${esc(lbl)}</span>
+        <input type="file" accept="image/*" capture="environment" hidden>
+      </label>`;
+    });
+
+    // Always append "+ Extra photo" camera button
+    cards.push(`<label class="slot slot-add" data-slot="__extra__">
+      <span aria-hidden="true" style="font-size:22px">＋</span>
+      <span class="slot-lbl">Add Extra Photo</span>
+      <input type="file" accept="image/*" capture="environment" hidden>
+    </label>`);
+
+    $('#photo-grid').innerHTML = cards.join('');
+    updateAiBarState();
+  }
+
+  /* ==================== GEMINI AI PHOTO STUDIO ==================== */
+  let aiBusy = false;
+
+  const SLOT_PROMPTS = {
+    side: 'clean lateral side profile view of the exact same shoe, facing right, showing the full silhouette, sole height, and upper stitching',
+    top: 'top-down overhead view looking straight down at the exact same shoe, showing toe box shape, laces/vamp, and collar',
+    sole: 'angled bottom outsole view of the exact same shoe showing a realistic matching outsole',
+    pair: 'three-quarter studio hero view showing the matching left and right pair of this exact shoe positioned neatly side-by-side',
+    full: 'full-length neatly styled front view of the exact same tie/item laid flat and straight',
+    pattern: 'macro close-up detail shot highlighting the exact fabric weave, pattern, texture, and craftsmanship',
+    label: 'clean reverse/back view of the exact same item showing neat tailoring and construction',
+    box: 'elevated luxury boutique presentation shot of the exact same item neatly folded/displayed as a gift set',
+    buckle: 'crisp close-up front angle focused on the exact belt buckle, hardware finish, and leather keeper loop',
+    full_belt: 'full coiled or neatly arranged studio shot showing the entire length of the exact same belt and its buckle',
+    strap: 'macro close-up detail view of the exact leather grain, edge stitching, and holes along the belt strap',
+    stamp: 'clean inner-side view of the exact same belt showing the smooth interior lining',
+    front: 'clean straight-on front e-commerce studio hero view of the exact same product',
+    clasp: 'close-up view focused on the clasp, closure, and back hardware of the exact same piece',
+    detail: 'macro close-up detail shot highlighting the exact material finish, texture, and craftsmanship',
+    inside: 'open interior view showing neat compartments and lining matching the exact same bag/wallet',
+    back: 'clean rear/back studio view of the exact same product matching its exact material and colour',
+    logo: 'close-up craftsmanship detail view showing stitching, trim, and hardware of the exact same product',
+    tag: 'styled boutique packaging presentation shot featuring the exact same product'
+  };
+
+  function getStudioBackgroundPrompt() {
+    if (settings.aiStyle === 'boutique') return 'on a warm minimalist soft light-gray boutique studio surface with gentle natural shadow';
+    if (settings.aiStyle === 'match') return 'matching the same surface, lighting, and natural environment as the reference photo';
+    return 'on a clean pure white (#FFFFFF) seamless e-commerce photography studio background with soft natural contact shadow';
+  }
+
+  function getReferencePhotoBlob(v) {
+    const aiSet = new Set(v.aiSlots || []);
+    const keys = Object.keys(v.photos || {});
+    // Always prefer an original real camera photo over an AI-generated one
+    const realKey = keys.find((k) => v.photos[k] && !aiSet.has(k));
+    if (realKey) return { slotId: realKey, blob: v.photos[realKey] };
+    const anyKey = keys.find((k) => v.photos[k]);
+    return anyKey ? { slotId: anyKey, blob: v.photos[anyKey] } : null;
+  }
+
+  function updateAiBarState(customStatus = null) {
+    const v = V();
+    const ref = getReferencePhotoBlob(v);
+    const missing = typeOf(cur.type).slots.filter((s) => !v.photos[s.id]);
+    const st = $('#ai-status');
+    const bViews = $('#btn-ai-views');
+    const bClean = $('#btn-ai-clean');
+    const bFill = $('#btn-ai-fill');
+
+    if (customStatus) {
+      st.textContent = customStatus;
+    } else if (!ref) {
+      st.textContent = 'Snap 1 photo to enable';
+    } else if (!settings.aiKey) {
+      st.textContent = 'Tap any button to add Gemini API key';
+    } else if (missing.length) {
+      st.textContent = `${missing.length} missing view${missing.length === 1 ? '' : 's'} ready`;
+    } else {
+      st.textContent = 'All 4 slots filled';
+    }
+
+    const disabled = aiBusy || !ref;
+    bViews.disabled = disabled || (!missing.length);
+    bClean.disabled = disabled;
+    bFill.disabled = disabled;
+    bViews.textContent = missing.length
+      ? `✨ Generate ${missing.length} Missing View${missing.length === 1 ? '' : 's'}`
+      : '✓ All Standard Views Filled';
+  }
+
+  function blobToBase64(blob) {
+    return new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(String(r.result).split(',')[1]);
+      r.onerror = rej;
+      r.readAsDataURL(blob);
+    });
+  }
+
+  function base64ToBlob(b64, mime = 'image/jpeg') {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: mime });
+  }
+
+  function ensureAiKeyReady() {
+    if (settings.aiKey && settings.aiKey.trim()) return true;
+    showToast('Add your free/paid Gemini API key in Settings first.', 4500);
+    $('#btn-settings').click();
+    setTimeout(() => { $('#set-ai-key').focus(); }, 150);
+    return false;
+  }
+
+  function explainAiError(err) {
+    const msg = String((err && err.message) || err || '');
+    if (window.AndroidBridge && /Failed to fetch|NetworkError|Load failed/i.test(msg)) {
+      return 'Offline APK has no internet access — use Chrome/PWA for live AI on phone, or export ZIP and run ai_studio.py on your PC!';
+    }
+    if (/401|403|API_KEY_INVALID/i.test(msg)) return 'Invalid Gemini API key — check it in Settings.';
+    if (/429|RESOURCE_EXHAUSTED/i.test(msg)) return 'Gemini rate limit reached — wait a few seconds and try again.';
+    return `AI error: ${msg.slice(0, 110)}`;
+  }
+
+  async function callGeminiImage(refBlob, promptText) {
+    const model = settings.aiModel || 'gemini-nano-banana-2.1';
+    const b64 = await blobToBase64(refBlob);
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': settings.aiKey.trim()
+      },
+      body: JSON.stringify({
+        contents: [{
+          parts: [
+            { inlineData: { mimeType: refBlob.type || 'image/jpeg', data: b64 } },
+            { text: promptText }
+          ]
+        }],
+        generationConfig: {
+          responseModalities: ['TEXT', 'IMAGE']
+        }
+      })
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error((data.error && data.error.message) || `HTTP ${resp.status}`);
+    }
+    const parts = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
+    const imgPart = parts.find((p) => p.inlineData && p.inlineData.data);
+    if (!imgPart) throw new Error('Gemini returned no image for this prompt.');
+    const rawBlob = base64ToBlob(imgPart.inlineData.data, imgPart.inlineData.mimeType || 'image/png');
+    return shrinkPhoto(rawBlob);
+  }
+
+  function buildViewPrompt(slotId, slotLbl) {
+    const t = typeOf(cur.type);
+    const desc = [cur.brand, cur.name, cur.category || t.label, V().color, cur.material].filter(Boolean).join(', ');
+    const specificKey = (cur.type === 'belts' && slotId === 'full') ? 'full_belt' : slotId;
+    const angleDesc = SLOT_PROMPTS[specificKey] || `clean ${slotLbl.toLowerCase()} angle studio product photograph of the exact same item`;
+    return [
+      `Using the reference photo, generate a photorealistic commercial e-commerce product photograph showing a ${angleDesc}.`,
+      desc ? `Product context: ${desc}.` : '',
+      `Keep the exact same product design, colours, patterns, material texture, hardware, and proportions from the reference photo — do not invent new logos or change colours.`,
+      `Place it ${getStudioBackgroundPrompt()}.`,
+      `Sharp focus, balanced softbox lighting, centered 4:3 composition, no text, no watermarks, no hands.`
+    ].filter(Boolean).join(' ');
+  }
+
+  async function generateMissingViewsAI() {
+    if (aiBusy || !ensureAiKeyReady()) return;
+    const v = V();
+    const ref = getReferencePhotoBlob(v);
+    if (!ref) return showToast('Snap at least 1 photo first.');
+    const missing = typeOf(cur.type).slots.filter((s) => !v.photos[s.id]);
+    if (!missing.length) return showToast('All standard photo slots are already filled.');
+
+    aiBusy = true;
+    let done = 0;
+    try {
+      for (let i = 0; i < missing.length; i++) {
+        const slot = missing[i];
+        updateAiBarState(`Generating ${i + 1}/${missing.length}: ${slot.label}…`);
+        const imgBlob = await callGeminiImage(ref.blob, buildViewPrompt(slot.id, slot.label));
+        v.photos[slot.id] = imgBlob;
+        if (!Array.isArray(v.aiSlots)) v.aiSlots = [];
+        if (!v.aiSlots.includes(slot.id)) v.aiSlots.push(slot.id);
+        done++;
+        renderCapture();
+        markDirty();
+      }
+      showToast(`✨ Generated ${done} studio view${done === 1 ? '' : 's'}!`);
+    } catch (err) {
+      showToast(explainAiError(err), 6000);
+    } finally {
+      aiBusy = false;
+      updateAiBarState();
+    }
+  }
+
+  async function generateCleanStudioShotAI() {
+    if (aiBusy || !ensureAiKeyReady()) return;
+    const v = V();
+    const ref = getReferencePhotoBlob(v);
+    if (!ref) return showToast('Snap at least 1 photo first.');
+
+    aiBusy = true;
+    updateAiBarState('Creating clean studio shot…');
+    try {
+      const prompt = [
+        'Transform this reference photo into a crisp, professional e-commerce hero photograph of the exact same product from the same angle.',
+        'Remove all background clutter, hands, shadows, or store counter, and place the product',
+        getStudioBackgroundPrompt() + '.',
+        'Preserve every exact detail, colour, texture, stitching, and proportion of the product. No text or watermarks.'
+      ].join(' ');
+      const imgBlob = await callGeminiImage(ref.blob, prompt);
+      v.photos['studio'] = imgBlob;
+      if (!Array.isArray(v.aiSlots)) v.aiSlots = [];
+      if (!v.aiSlots.includes('studio')) v.aiSlots.push('studio');
+      renderCapture();
+      markDirty();
+      showToast('✨ Added clean Studio cover photo!');
+    } catch (err) {
+      showToast(explainAiError(err), 6000);
+    } finally {
+      aiBusy = false;
+      updateAiBarState();
+    }
+  }
+
+  async function autoFillDetailsFromPhotoAI() {
+    if (aiBusy || !ensureAiKeyReady()) return;
+    const v = V();
+    const ref = getReferencePhotoBlob(v);
+    if (!ref) return showToast('Snap at least 1 photo first.');
+
+    aiBusy = true;
+    updateAiBarState('Analyzing photo…');
+    try {
+      const b64 = await blobToBase64(ref.blob);
+      const t = typeOf(cur.type);
+      const cats = categoriesForType(cur.type);
+      const prompt = `Inspect this retail product photo (${t.label}) and return ONLY a JSON object with these keys:
+{
+  "name": "concise marketable product name (3-6 words, no price)",
+  "category": "best match from [${cats.join(', ')}] or a clean short category",
+  "brand": "brand name ONLY if clearly visible, otherwise empty string",
+  "color": "primary colour or pattern (e.g. Black, Navy Striped, Cognac Brown)",
+  "material": "primary material (e.g. Leather, Suede, Silk, Stainless Steel, Canvas)",
+  "gender": "one of Men, Women, Unisex, Kids",
+  "notes": "1-2 sentence clean e-commerce product description highlighting visible features"
+}`;
+      const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': settings.aiKey.trim()
+        },
+        body: JSON.stringify({
+          contents: [{ parts: [{ inlineData: { mimeType: ref.blob.type || 'image/jpeg', data: b64 } }, { text: prompt }] }],
+          generationConfig: { responseMimeType: 'application/json' }
+        })
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error((data.error && data.error.message) || `HTTP ${resp.status}`);
+      const rawTxt = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts && data.candidates[0].content.parts[0] && data.candidates[0].content.parts[0].text) || '{}';
+      const info = JSON.parse(rawTxt.replace(/^```json\s*|\s*```$/g, ''));
+
+      let filled = 0;
+      if (!cur.name.trim() && info.name) { cur.name = String(info.name).trim(); filled++; }
+      if (!cur.category.trim() && info.category) { cur.category = String(info.category).trim(); filled++; }
+      if (!cur.brand.trim() && info.brand) { cur.brand = String(info.brand).trim(); filled++; }
+      if (!v.color.trim() && info.color) { v.color = String(info.color).trim(); filled++; }
+      if (!cur.material.trim() && info.material) { cur.material = String(info.material).trim(); filled++; }
+      if (!cur.gender && GENDERS.includes(info.gender)) { cur.gender = info.gender; filled++; }
+      if (!cur.notes.trim() && info.notes) { cur.notes = String(info.notes).trim(); filled++; }
+      if (cur.material || cur.gender || cur.notes) $('#more-details').open = true;
+
+      renderCapture();
+      markDirty();
+      showToast(filled ? `✨ Auto-filled ${filled} field${filled === 1 ? '' : 's'} from photo!` : 'Fields were already filled.');
+    } catch (err) {
+      showToast(explainAiError(err), 6000);
+    } finally {
+      aiBusy = false;
+      updateAiBarState();
+    }
+  }
+
+  function thumbFor(p) {
+    const first = allPhotosOf(p)[0];
+    if (!first) { dropThumb(p.sku); return ''; }
+    const cached = thumbCache.get(p.sku);
+    if (!cached || cached.blob !== first.blob) {
+      if (cached) URL.revokeObjectURL(cached.url);
+      const url = URL.createObjectURL(first.blob);
+      thumbCache.set(p.sku, { blob: first.blob, url });
+      return url;
+    }
+    return cached.url;
+  }
+
+  function renderInventory() {
+    renderHeaderStats();
+    const all = [...mem.values()];
+    const totalUnits = all.reduce((a, p) => a + productUnits(p), 0);
+    const totalPhotos = all.reduce((a, p) => a + allPhotosOf(p).length, 0);
+    const totalValue = all.reduce((a, p) => {
+      const pr = num(p.price);
+      return a + (Number.isNaN(pr) ? 0 : pr * productUnits(p));
+    }, 0);
+
+    $('#inv-stats').innerHTML = `
+      <div class="stat-box"><div class="stat-val">${all.length}</div><div class="stat-lbl">Products</div></div>
+      <div class="stat-box"><div class="stat-val">${totalUnits}</div><div class="stat-lbl">Units in Stock</div></div>
+      <div class="stat-box"><div class="stat-val">${totalValue > 0 ? esc(formatMoney(Math.round(totalValue).toLocaleString())) : totalPhotos}</div><div class="stat-lbl">${totalValue > 0 ? 'Stock Value' : 'Photos'}</div></div>
+    `;
+
+    // Type filter pills
+    const typeCounts = new Map();
+    for (const p of all) typeCounts.set(p.type, (typeCounts.get(p.type) || 0) + 1);
+    const pills = [`<button type="button" class="chip ${invTypeFilter === '' ? 'on' : ''}" data-ftype="">All (${all.length})</button>`];
+    for (const id of TYPE_ORDER) {
+      const c = typeCounts.get(id) || 0;
+      if (c > 0 || invTypeFilter === id) {
+        pills.push(`<button type="button" class="chip ${invTypeFilter === id ? 'on' : ''}" data-ftype="${id}">${TYPES[id].icon} ${esc(TYPES[id].label)} (${c})</button>`);
+      }
+    }
+    $('#inv-type-filters').innerHTML = pills.join('');
+
+    // Category filter dropdown
+    const sel = $('#inv-cat-filter');
+    const keepCat = sel.value;
+    const pool = invTypeFilter ? all.filter((p) => p.type === invTypeFilter) : all;
+    sel.innerHTML = '<option value="">All categories</option>' +
+      uniq(pool.map((p) => p.category)).sort().map((c) => `<option value="${esc(c.toLowerCase())}">${esc(c)}</option>`).join('');
+    sel.value = [...sel.options].some((o) => o.value === keepCat) ? keepCat : '';
+
+    // Filter + Sort
+    const q = $('#inv-search').value.trim().toLowerCase();
+    const fc = sel.value;
+    const sortBy = $('#inv-sort').value;
+
+    let list = pool.filter((p) => {
+      if (fc && p.category.toLowerCase() !== fc) return false;
+      if (!q) return true;
+      const hay = [
+        p.sku, p.name, p.category, p.brand, p.location, p.barcode, p.material, p.gender, p.notes,
+        typeOf(p.type).label,
+        ...p.variants.map((v) => v.color)
+      ].join(' ').toLowerCase();
+      return hay.includes(q);
+    });
+
+    if (sortBy === 'name') list.sort((a, b) => a.name.localeCompare(b.name));
+    else if (sortBy === 'stock-desc') list.sort((a, b) => productUnits(b) - productUnits(a));
+    else if (sortBy === 'stock-asc') list.sort((a, b) => productUnits(a) - productUnits(b));
+    else if (sortBy === 'price-desc') list.sort((a, b) => (num(b.price) || 0) - (num(a.price) || 0));
+    else list.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+
+    if (!list.length) {
+      $('#inv-list').innerHTML = `<div class="empty-state">${all.length ? 'No products match your search or filter.' : 'No products saved yet. Tap <strong>Capture</strong> below to add your first item.'}</div>`;
+      return;
+    }
+
+    $('#inv-list').innerHTML = list.map((p) => {
+      const t = typeOf(p.type);
+      const u = thumbFor(p);
+      const qty = productUnits(p);
+      const phCount = allPhotosOf(p).length;
+      const meta = [p.sku, p.category || t.label, p.brand, p.location && `Shelf ${p.location}`].filter(Boolean).map(esc).join(' · ');
+      const unitLbl = qty === 1 ? t.unit : t.units;
+      return `<article class="inv-card" data-sku="${esc(p.sku)}">
+        <div class="inv-thumb" data-edit="${esc(p.sku)}">${u ? `<img class="inv-thumb" src="${u}" alt="" loading="lazy" decoding="async">` : t.icon}</div>
+        <div class="inv-body" data-edit="${esc(p.sku)}">
+          <div class="inv-top">
+            <span class="inv-name">${esc(p.name)}</span>
+            ${p.price ? `<span class="inv-price">${esc(formatMoney(p.price))}</span>` : ''}
+          </div>
+          <div class="inv-meta">${meta}</div>
+          <div class="inv-tags">
+            <span class="tag ${qty > 0 ? 'tag-stock' : 'tag-zero'}">${qty} ${unitLbl}</span>
+            <span class="tag">${p.variants.length} var</span>
+            <span class="tag">📷 ${phCount}</span>
+          </div>
+        </div>
+        <div class="inv-actions">
+          <button type="button" class="icon-btn" data-dup="${esc(p.sku)}" title="Duplicate product" aria-label="Duplicate ${esc(p.name)}">⧉</button>
+          <button type="button" class="icon-btn" data-del="${esc(p.sku)}" title="Delete product" aria-label="Delete ${esc(p.name)}">🗑</button>
+        </div>
+      </article>`;
+    }).join('');
+  }
+
+  /* ==================== EDIT / CLONE FLOWS ==================== */
+  async function openForEdit(sku, force = false) {
+    const p = mem.get(sku);
+    if (!p) return;
+    if (!force && hasDraftData(cur) && !await confirmDialog('Replace the unsaved draft you are working on?', { title: 'Replace Draft', okText: 'Replace' })) {
+      return;
+    }
+    const t = typeOf(p.type);
+    cur = {
+      ...blankDraft(p.type),
+      type: p.type,
+      sizeMode: p.sizeMode || t.defaultMode,
+      preset: t.defaultPreset,
+      name: p.name,
+      sku: p.sku,
+      skuManual: true,
+      category: p.category,
+      brand: p.brand,
+      price: p.price,
+      costPrice: p.costPrice || '',
+      location: p.location,
+      barcode: p.barcode,
+      gender: p.gender || '',
+      material: p.material || '',
+      condition: p.condition || '',
+      notes: p.notes,
+      variants: p.variants.map((v) => ({
+        color: v.color,
+        qty: v.qty != null ? v.qty : 1,
+        sizes: v.sizes.map((s) => ({ ...s })),
+        photos: { ...v.photos },
+        aiSlots: Array.isArray(v.aiSlots) ? [...v.aiSlots] : []
+      })),
+      vi: 0,
+      orig: p.sku
+    };
+    if (cur.gender || cur.material || cur.condition || cur.notes) {
+      $('#more-details').open = true;
+    }
+    setTab('capture');
+    renderCapture();
+    markDirty();
+  }
+
+  async function duplicateProduct(sku) {
+    const p = mem.get(sku);
+    if (!p) return;
+    if (hasDraftData(cur) && !await confirmDialog('Start a duplicated product and replace your current draft?', { title: 'Duplicate Product', okText: 'Duplicate' })) {
+      return;
+    }
+    const t = typeOf(p.type);
+    cur = {
+      ...blankDraft(p.type),
+      type: p.type,
+      sizeMode: p.sizeMode || t.defaultMode,
+      preset: t.defaultPreset,
+      name: p.name + ' (Copy)',
+      sku: nextAutoSku(p.type, null, p.name + ' Copy'),
+      skuManual: false,
+      category: p.category,
+      brand: p.brand,
+      price: p.price,
+      costPrice: p.costPrice || '',
+      location: p.location,
+      barcode: '',
+      gender: p.gender || '',
+      material: p.material || '',
+      condition: p.condition || '',
+      notes: p.notes,
+      variants: p.variants.map((v) => ({
+        color: v.color,
+        qty: v.qty != null ? v.qty : 1,
+        sizes: v.sizes.map((s) => ({ ...s })),
+        photos: {} // fresh photos for the new item
+      })),
+      vi: 0,
+      orig: null
+    };
+    setTab('capture');
+    renderCapture();
+    markDirty();
+    $('#f-name').focus();
+    $('#f-name').select();
+    showToast(`Duplicated "${p.name}" — update name & take photos.`);
+  }
+
+  /* ==================== PHOTO LIGHTBOX ==================== */
+  function openLightbox(slotId) {
+    const blob = V().photos[slotId];
+    if (!blob) return;
+    if (lightboxState && lightboxState.url) URL.revokeObjectURL(lightboxState.url);
+    const url = URL.createObjectURL(blob);
+    lightboxState = { slotId, url };
+    $('#dlg-photo-title').textContent = `${slotLabel(cur.type, slotId)} Photo`;
+    $('#lightbox-img').src = url;
+    $('#dlg-photo').showModal();
+  }
+
+  function closeLightbox() {
+    const dlg = $('#dlg-photo');
+    if (dlg.open) dlg.close();
+  }
+
+  $('#dlg-photo').addEventListener('close', () => {
+    if (lightboxState && lightboxState.url) URL.revokeObjectURL(lightboxState.url);
+    lightboxState = null;
+    $('#lightbox-img').removeAttribute('src');
+  });
+
+  function nextExtraSlotId(v) {
+    let n = 1;
+    while (v.photos[`extra-${n}`]) n++;
+    return `extra-${n}`;
+  }
+
+  async function assignPhotoToSlot(slotId, file) {
+    const blob = await shrinkPhoto(file);
+    const v = V();
+    const target = slotId === '__extra__' ? nextExtraSlotId(v) : slotId;
+    v.photos[target] = blob;
+    if (Array.isArray(v.aiSlots)) v.aiSlots = v.aiSlots.filter((s) => s !== target);
+    renderCapture();
+    markDirty();
+    return target;
+  }
+
+  /* ==================== EXPORTS (EXCEL CSV, WOOCOMMERCE CSV, FULL ZIP) ==================== */
+  function csvRow(cells) {
+    return cells.map((x) => '"' + String(x ?? '').replace(/"/g, '""') + '"').join(',');
+  }
+
+  function photoRelPath(p, v, slotId) {
+    const baseName = `${cleanCode(p.sku) || 'item'}${v.color ? '_' + cleanCode(v.color) : ''}_${cleanCode(slotId)}.jpg`;
+    if (settings.photoFolders === 'flat') return `photos/${baseName}`;
+    return `photos/${typeOf(p.type).folder}/${baseName}`;
+  }
+
+  function buildInventoryCsv() {
+    const rows = [[
+      'SKU', 'Name', 'Type', 'Category', 'Brand', 'Gender', 'Material', 'Condition',
+      'Cost Price', 'Selling Price', 'Margin %', 'Location', 'Barcode', 'Notes',
+      'Variant / Colour', 'Sizing Mode', 'Size', 'Qty', 'Unit', 'Photo Files'
+    ]];
+
+    for (const p of mem.values()) {
+      const t = typeOf(p.type);
+      const pr = num(p.price), co = num(p.costPrice);
+      const margin = (!Number.isNaN(pr) && !Number.isNaN(co) && pr > 0) ? `${Math.round(((pr - co) / pr) * 100)}%` : '';
+
+      for (const v of p.variants) {
+        const photoPaths = slotOrderFor(p, v).filter((s) => v.photos[s]).map((s) => photoRelPath(p, v, s)).join(' | ');
+        if (p.sizeMode === 'onesize') {
+          rows.push([
+            p.sku, p.name, t.label, p.category, p.brand, p.gender, p.material, p.condition,
+            p.costPrice, p.price, margin, p.location, p.barcode, p.notes,
+            v.color, 'One Size', 'One Size', variantUnits(v, 'onesize'), t.units, photoPaths
+          ]);
+        } else {
+          const sizes = v.sizes.length ? v.sizes : [{ size: '', qty: 0 }];
+          for (const s of sizes) {
+            rows.push([
+              p.sku, p.name, t.label, p.category, p.brand, p.gender, p.material, p.condition,
+              p.costPrice, p.price, margin, p.location, p.barcode, p.notes,
+              v.color, 'Sized', s.size, s.qty, t.units, photoPaths
+            ]);
+          }
+        }
+      }
+    }
+    return '\ufeff' + rows.map(csvRow).join('\r\n');
+  }
+
+  function buildWooCsv() {
+    const baseUrl = (settings.wooBaseUrl || '').trim().replace(/\/+$/, '');
+    const imgRef = (p, v, slotId) => {
+      const rel = photoRelPath(p, v, slotId);
+      const fname = rel.split('/').pop();
+      return baseUrl ? `${baseUrl}/${fname}` : fname;
+    };
+
+    const rows = [[
+      'Type', 'SKU', 'Name', 'Published', 'Is featured?', 'Visibility in catalog',
+      'Short description', 'Description', 'In stock?', 'Stock', 'Regular price',
+      'Categories', 'Images', 'Parent',
+      'Attribute 1 name', 'Attribute 1 value(s)', 'Attribute 1 visible', 'Attribute 1 global',
+      'Attribute 2 name', 'Attribute 2 value(s)', 'Attribute 2 visible', 'Attribute 2 global',
+      'Meta: _cost_price', 'Meta: _shelf_location', 'Meta: _barcode', 'Meta: _brand', 'Meta: _material', 'Meta: _gender', 'Meta: _condition'
+    ]];
+
+    for (const p of mem.values()) {
+      const t = typeOf(p.type);
+      const catStr = p.category ? `${t.label} > ${p.category}` : t.label;
+      const shortDesc = [p.brand, p.material, p.gender, p.condition].filter(Boolean).join(' · ');
+      const allImgs = [];
+      for (const v of p.variants) {
+        for (const s of slotOrderFor(p, v)) {
+          if (v.photos[s]) allImgs.push(imgRef(p, v, s));
+        }
+      }
+
+      const hasMultiVar = p.variants.length > 1 || (p.variants.length === 1 && p.variants[0].color.trim() !== '');
+      const hasSizes = p.sizeMode === 'sized' && p.variants.some((v) => v.sizes.length > 0);
+      const isVariable = (p.variants.length > 1) || hasSizes;
+
+      if (!isVariable) {
+        const qty = productUnits(p);
+        rows.push([
+          'simple', p.sku, p.name, 1, 0, 'visible',
+          shortDesc, p.notes, qty > 0 ? 1 : 0, qty, p.price,
+          catStr, allImgs.join(', '), '',
+          hasMultiVar ? 'Colour' : '', p.variants[0].color || '', hasMultiVar ? 1 : '', hasMultiVar ? 1 : '',
+          '', '', '', '',
+          p.costPrice, p.location, p.barcode, p.brand, p.material, p.gender, p.condition
+        ]);
+        continue;
+      }
+
+      const colorVals = uniq(p.variants.map((v) => v.color.trim() || 'Default'));
+      const sizeVals = hasSizes ? uniq(p.variants.flatMap((v) => v.sizes.map((s) => s.size))) : [];
+      const useColorAttr = p.variants.length > 1 || colorVals.some((c) => c !== 'Default');
+
+      // Parent variable row
+      rows.push([
+        'variable', p.sku, p.name, 1, 0, 'visible',
+        shortDesc, p.notes, productUnits(p) > 0 ? 1 : 0, '', '',
+        catStr, allImgs.join(', '), '',
+        useColorAttr ? 'Colour' : '', useColorAttr ? colorVals.join(', ') : '', useColorAttr ? 1 : '', useColorAttr ? 1 : '',
+        hasSizes ? 'Size' : '', hasSizes ? sizeVals.join(', ') : '', hasSizes ? 1 : '', hasSizes ? 1 : '',
+        p.costPrice, p.location, p.barcode, p.brand, p.material, p.gender, p.condition
+      ]);
+
+      // Child variation rows
+      for (const v of p.variants) {
+        const vColor = v.color.trim() || 'Default';
+        const vImgs = slotOrderFor(p, v).filter((s) => v.photos[s]).map((s) => imgRef(p, v, s)).join(', ');
+        const entries = hasSizes
+          ? (v.sizes.length ? v.sizes : [{ size: 'One Size', qty: 0 }])
+          : [{ size: '', qty: variantUnits(v, 'onesize') }];
+
+        for (const e of entries) {
+          const parts = [p.sku, useColorAttr ? cleanCode(vColor) : '', e.size ? cleanCode(e.size) : ''].filter(Boolean);
+          const vSku = parts.join('-');
+          const vTitle = [p.name, useColorAttr ? vColor : '', e.size].filter(Boolean).join(' - ');
+          rows.push([
+            'variation', vSku, vTitle, 1, 0, 'visible',
+            '', '', e.qty > 0 ? 1 : 0, e.qty, p.price,
+            '', vImgs, p.sku,
+            useColorAttr ? 'Colour' : '', useColorAttr ? vColor : '', '', useColorAttr ? 1 : '',
+            hasSizes ? 'Size' : '', hasSizes ? e.size : '', '', hasSizes ? 1 : '',
+            p.costPrice, p.location, '', '', '', '', ''
+          ]);
+        }
+      }
+    }
+
+    return '\ufeff' + rows.map(csvRow).join('\r\n');
+  }
+
+  async function saveFile(filename, blob) {
+    // 1. Android APK WebView native bridge (SAF CREATE_DOCUMENT)
+    const B = window.AndroidBridge;
+    if (B) {
+      try {
+        B.beginSave(filename);
+        const CHUNK = 768 * 1024;
+        for (let o = 0; o < blob.size; o += CHUNK) {
+          const b64 = await new Promise((res, rej) => {
+            const r = new FileReader();
+            r.onload = () => res(r.result.split(',')[1]);
+            r.onerror = rej;
+            r.readAsDataURL(blob.slice(o, o + CHUNK));
+          });
+          B.appendSave(b64);
+        }
+        if (!B.finishSave()) showToast('Could not prepare the file on Android.');
+      } catch (e) {
+        showToast('Could not save file via Android bridge.');
+      }
+      return;
+    }
+
+    // 2. Mobile Web Share API (if supported and on touch device)
+    const isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
+    if (isMobile && navigator.canShare) {
+      try {
+        const f = new File([blob], filename, { type: blob.type || 'application/octet-stream' });
+        if (navigator.canShare({ files: [f] })) {
+          await navigator.share({ files: [f], title: filename });
+          return;
+        }
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+      }
+    }
+
+    // 3. Standard browser download (<a download>)
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    showToast(`Downloaded ${filename}`);
+  }
+
+  async function exportZip() {
+    if (!mem.size) return showToast('Nothing saved to export yet.');
+    if (!window.JSZip) return showToast('ZIP library not loaded.');
+    showToast('Building ZIP archive…', 8000);
+
+    try {
+      const z = new window.JSZip();
+      z.file('inventory.csv', buildInventoryCsv());
+      z.file('woocommerce.csv', buildWooCsv());
+
+      const backupProducts = [];
+      for (const p of mem.values()) {
+        const variantsMeta = [];
+        for (const v of p.variants) {
+          const photoMap = {};
+          for (const slotId of slotOrderFor(p, v)) {
+            const blob = v.photos[slotId];
+            if (blob) {
+              const rel = photoRelPath(p, v, slotId);
+              z.file(rel, blob);
+              photoMap[slotId] = rel;
+            }
+          }
+          variantsMeta.push({
+            color: v.color,
+            qty: v.qty,
+            sizes: v.sizes,
+            photoFiles: photoMap,
+            aiSlots: Array.isArray(v.aiSlots) ? v.aiSlots : []
+          });
+        }
+        backupProducts.push({
+          sku: p.sku, ts: p.ts, type: p.type, sizeMode: p.sizeMode,
+          name: p.name, category: p.category, brand: p.brand,
+          price: p.price, costPrice: p.costPrice, location: p.location,
+          barcode: p.barcode, gender: p.gender, material: p.material,
+          condition: p.condition, notes: p.notes,
+          variants: variantsMeta
+        });
+      }
+
+      z.file('backup.json', JSON.stringify({
+        app: 'stock-studio',
+        version: 2,
+        exportedAt: new Date().toISOString(),
+        customTaxonomy,
+        products: backupProducts
+      }, null, 2));
+
+      const blob = await z.generateAsync({ type: 'blob' });
+      await saveFile(`stock-studio-${stamp()}.zip`, blob);
+    } catch (e) {
+      console.error(e);
+      showToast('Failed to build ZIP archive.');
+    }
+  }
+
+  /* ==================== IMPORT / RESTORE (NEW + LEGACY SHOE-STOCK ZIPS) ==================== */
+  function parseCsv(text) {
+    const clean = text.replace(/^\ufeff/, '');
+    const rows = [];
+    let row = [], cell = '', inQ = false;
+    for (let i = 0; i < clean.length; i++) {
+      const ch = clean[i];
+      if (inQ) {
+        if (ch === '"' && clean[i + 1] === '"') { cell += '"'; i++; }
+        else if (ch === '"') inQ = false;
+        else cell += ch;
+      } else {
+        if (ch === '"') inQ = true;
+        else if (ch === ',') { row.push(cell); cell = ''; }
+        else if (ch === '\r') { /* skip */ }
+        else if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+        else cell += ch;
+      }
+    }
+    if (cell.length || row.length) { row.push(cell); rows.push(row); }
+    return rows.filter((r) => r.some((x) => x.trim() !== ''));
+  }
+
+  async function importZipFile(file) {
+    if (!window.JSZip) return showToast('ZIP library not loaded.');
+    showToast('Reading backup ZIP…', 6000);
+    try {
+      const z = await window.JSZip.loadAsync(file);
+      let imported = 0;
+
+      const backupEntry = z.file('backup.json');
+      if (backupEntry) {
+        const data = JSON.parse(await backupEntry.async('string'));
+        if (data.customTaxonomy) {
+          for (const ct of (data.customTaxonomy.types || [])) {
+            if (ct && ct.id && !BUILTIN_TYPES.has(ct.id) && !customTaxonomy.types.some((x) => x.id === ct.id)) {
+              customTaxonomy.types.push(ct);
+            }
+          }
+          for (const [tid, list] of Object.entries(data.customTaxonomy.cats || {})) {
+            if (!Array.isArray(list)) continue;
+            if (!Array.isArray(customTaxonomy.cats[tid])) customTaxonomy.cats[tid] = [];
+            for (const c of list) {
+              if (!customTaxonomy.cats[tid].some((x) => x.toLowerCase() === String(c).toLowerCase())) {
+                customTaxonomy.cats[tid].push(c);
+              }
+            }
+          }
+          saveTaxonomy();
+        }
+        for (const bp of (data.products || [])) {
+          const variants = [];
+          for (const bv of (bp.variants || [])) {
+            const photos = {};
+            for (const [slotId, relPath] of Object.entries(bv.photoFiles || {})) {
+              const f = z.file(relPath);
+              if (f) photos[slotId] = await f.async('blob');
+            }
+            variants.push({
+              color: bv.color || '',
+              qty: bv.qty != null ? bv.qty : 1,
+              sizes: Array.isArray(bv.sizes) ? bv.sizes : [],
+              photos,
+              aiSlots: Array.isArray(bv.aiSlots) ? bv.aiSlots : []
+            });
+          }
+          const rec = normalizeRecord({ ...bp, variants });
+          await dbPut(rec);
+          imported++;
+        }
+      } else if (z.file('inventory.csv')) {
+        // Legacy Shoe Stock ZIP import!
+        const csvStr = await z.file('inventory.csv').async('string');
+        const rows = parseCsv(csvStr);
+        if (rows.length < 2) return showToast('No product rows found in ZIP.');
+        const hdr = rows[0].map((h) => h.trim().toLowerCase());
+        const idx = (names) => hdr.findIndex((h) => names.includes(h));
+        const iName = idx(['name']), iSku = idx(['sku']), iCat = idx(['category']), iBrand = idx(['brand']),
+          iBarcode = idx(['barcode']), iPrice = idx(['price', 'selling price']), iCost = idx(['cost price']),
+          iLoc = idx(['location']), iNotes = idx(['notes']), iColor = idx(['colour', 'color', 'variant / colour']),
+          iSize = idx(['size']), iQty = idx(['qty', 'quantity']), iType = idx(['type']);
+
+        const byKey = new Map();
+        for (let r = 1; r < rows.length; r++) {
+          const row = rows[r];
+          const name = (row[iName] || '').trim();
+          if (!name) continue;
+          const sku = (iSku >= 0 && row[iSku] ? row[iSku].trim() : cleanCode(name)) || nextAutoSku('shoes');
+          let rec = byKey.get(sku);
+          if (!rec) {
+            const cat = iCat >= 0 ? (row[iCat] || '').trim() : '';
+            const typeGuess = (iType >= 0 && row[iType])
+              ? (TYPE_ORDER.find((id) => TYPES[id].label.toLowerCase() === row[iType].trim().toLowerCase()) || inferTypeFromCategory(cat) || 'shoes')
+              : (inferTypeFromCategory(cat) || 'shoes');
+            rec = {
+              sku, ts: Date.now(), type: typeGuess, sizeMode: 'sized',
+              name, category: cat,
+              brand: iBrand >= 0 ? (row[iBrand] || '').trim() : '',
+              barcode: iBarcode >= 0 ? (row[iBarcode] || '').trim() : '',
+              price: iPrice >= 0 ? (row[iPrice] || '').trim() : '',
+              costPrice: iCost >= 0 ? (row[iCost] || '').trim() : '',
+              location: iLoc >= 0 ? (row[iLoc] || '').trim() : '',
+              notes: iNotes >= 0 ? (row[iNotes] || '').trim() : '',
+              gender: '', material: '', condition: '',
+              variants: []
+            };
+            byKey.set(sku, rec);
+          }
+          const color = iColor >= 0 ? (row[iColor] || '').trim() : '';
+          let vr = rec.variants.find((x) => x.color.toLowerCase() === color.toLowerCase());
+          if (!vr) {
+            vr = { color, qty: 0, sizes: [], photos: {} };
+            rec.variants.push(vr);
+          }
+          const sz = iSize >= 0 ? (row[iSize] || '').trim() : '';
+          const q = iQty >= 0 ? Math.max(0, parseInt(row[iQty], 10) || 0) : 0;
+          if (sz && sz.toLowerCase() !== 'one size') {
+            vr.sizes.push({ size: sz, qty: q });
+          } else {
+            vr.qty += q;
+          }
+        }
+
+        // Attach legacy photos/SKU[_color]_slot.jpg
+        const photoEntries = Object.keys(z.files).filter((k) => k.startsWith('photos/') && !z.files[k].dir);
+        for (const rec of byKey.values()) {
+          if (!rec.variants.length) rec.variants.push(mkVariant(''));
+          const anySized = rec.variants.some((v) => v.sizes.length > 0);
+          rec.sizeMode = anySized ? 'sized' : 'onesize';
+          for (const vr of rec.variants) {
+            const pref = `${cleanCode(rec.sku)}${vr.color ? '_' + cleanCode(vr.color) : ''}_`.toLowerCase();
+            for (const path of photoEntries) {
+              const fname = path.split('/').pop();
+              if (fname.toLowerCase().startsWith(pref)) {
+                const slot = fname.slice(pref.length).replace(/\.[^.]+$/, '');
+                if (slot) vr.photos[slot] = await z.files[path].async('blob');
+              }
+            }
+          }
+          await dbPut(normalizeRecord(rec));
+          imported++;
+        }
+      } else {
+        return showToast('ZIP does not contain backup.json or inventory.csv.');
+      }
+
+      renderCapture();
+      renderInventory();
+      $('#dlg-settings').close();
+      showToast(`Imported ${imported} product${imported === 1 ? '' : 's'} successfully!`);
+    } catch (e) {
+      console.error(e);
+      showToast('Could not read that ZIP file.');
+    }
+  }
+
+  /* ==================== EVENT WIRING ==================== */
+  function bindEvents() {
+    // Bottom tabs
+    document.querySelectorAll('.tab[data-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => setTab(btn.dataset.tab));
+    });
+
+    // Top bar actions
+    $('#btn-export-quick').addEventListener('click', () => {
+      if (!mem.size) {
+        showToast('Save at least one product before exporting.');
+        return;
+      }
+      setTab('inventory');
+      document.querySelector('.export-card').scrollIntoView({ behavior: 'smooth' });
+    });
+
+    $('#btn-settings').addEventListener('click', () => {
+      $('#set-currency').value = settings.currency;
+      $('#set-photo-quality').value = settings.photoQuality;
+      $('#set-photo-folders').value = settings.photoFolders;
+      $('#set-woo-base').value = settings.wooBaseUrl;
+      $('#set-ai-key').value = settings.aiKey || '';
+      $('#set-ai-model').value = settings.aiModel || 'gemini-nano-banana-2.1';
+      $('#set-ai-style').value = settings.aiStyle || 'white';
+      renderThemeButtons();
+      renderCustomTaxonomySettings();
+      $('#dlg-settings').showModal();
+    });
+    $('#btn-settings-close').addEventListener('click', () => $('#dlg-settings').close());
+
+    // Helper: render custom types & categories inside Settings
+    function renderCustomTaxonomySettings() {
+      const box = $('#custom-types-list');
+      const items = [];
+      for (const ct of customTaxonomy.types) {
+        const subCount = categoriesForType(ct.id).length;
+        items.push(`<div class="custom-row">
+          <div><strong>${esc(ct.icon)} ${esc(ct.label)}</strong> <span class="mut">(${esc(ct.prefix)} · ${ct.defaultMode === 'sized' ? 'Sized' : 'One Size'} · ${subCount} cats)</span></div>
+          <button type="button" class="btn-link" data-rm-ctype="${esc(ct.id)}">Remove</button>
+        </div>`);
+      }
+      for (const [tid, list] of Object.entries(customTaxonomy.cats)) {
+        if (!Array.isArray(list) || !list.length) continue;
+        const parentLbl = typeOf(tid).label;
+        for (const c of list) {
+          items.push(`<div class="custom-row">
+            <div><strong>${esc(c)}</strong> <span class="mut">under ${esc(parentLbl)}</span></div>
+            <button type="button" class="btn-link" data-rm-ccat="${esc(tid)}::${esc(c)}">Remove</button>
+          </div>`);
+        }
+      }
+      box.innerHTML = items.length ? items.join('') : '<p class="mut small-hint" style="margin:0">No custom types or categories added yet.</p>';
+    }
+
+    $('#custom-types-list').addEventListener('click', async (e) => {
+      const rmType = e.target.closest('[data-rm-ctype]');
+      if (rmType) {
+        const tid = rmType.dataset.rmCtype;
+        const lbl = typeOf(tid).label;
+        if (await confirmDialog(`Remove custom product type "${lbl}"? Existing saved products will stay in your inventory.`, { title: 'Remove Type', okText: 'Remove', danger: true })) {
+          removeCustomType(tid);
+          renderCustomTaxonomySettings();
+          renderCapture();
+          if (activeTab === 'inventory') renderInventory();
+          showToast(`Removed type "${lbl}"`);
+        }
+        return;
+      }
+      const rmCat = e.target.closest('[data-rm-ccat]');
+      if (rmCat) {
+        const [tid, cname] = rmCat.dataset.rmCcat.split('::');
+        removeCustomCategory(tid, cname);
+        renderCustomTaxonomySettings();
+        renderCapture();
+        showToast(`Removed category "${cname}"`);
+      }
+    });
+
+    // Open "Add Product Type" dialog
+    function openAddTypeDialog() {
+      $('#nt-name').value = '';
+      $('#nt-icon').value = '👕';
+      $('#nt-mode').value = 'onesize';
+      $('#nt-unit').value = 'pc';
+      $('#nt-preset').value = 'alpha';
+      $('#nt-prefix').value = '';
+      $('#nt-cats').value = '';
+      $('#nt-slots').value = 'Front, Back, Detail, Tag / Box';
+      $('#nt-icon-chips').innerHTML = TYPE_ICONS.map((ic) =>
+        `<button type="button" class="chip ${ic === '👕' ? 'on' : ''}" data-pick-icon="${ic}">${ic}</button>`
+      ).join('');
+      $('#dlg-type').showModal();
+      $('#nt-name').focus();
+    }
+
+    $('#nt-icon-chips').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-pick-icon]');
+      if (!btn) return;
+      $('#nt-icon').value = btn.dataset.pickIcon;
+      $('#nt-icon-chips').querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c === btn));
+    });
+    $('#btn-settings-add-type').addEventListener('click', () => {
+      $('#dlg-settings').close();
+      openAddTypeDialog();
+    });
+    $('#btn-type-close').addEventListener('click', () => $('#dlg-type').close());
+    $('#btn-type-cancel').addEventListener('click', () => $('#dlg-type').close());
+
+    $('#form-type').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const label = $('#nt-name').value.trim();
+      if (!label) return showToast('Enter a type name.');
+      const baseId = cleanCode(label).toLowerCase() || 'custom';
+      let id = baseId;
+      let n = 2;
+      while (TYPES[id]) { id = `${baseId}-${n++}`; }
+
+      let prefix = ($('#nt-prefix').value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '')).slice(0, 4);
+      if (!prefix) {
+        const letters = label.toUpperCase().replace(/[^A-Z]/g, '');
+        prefix = (letters.slice(0, 2) || 'IT').padEnd(2, 'X');
+      }
+
+      const rawCats = $('#nt-cats').value.split(',').map((s) => s.trim()).filter(Boolean);
+      const rawSlots = $('#nt-slots').value.split(',').map((s) => s.trim()).filter(Boolean);
+      const slots = (rawSlots.length ? rawSlots : ['Front', 'Back', 'Detail', 'Tag / Box']).map((lbl, idx) => ({
+        id: cleanCode(lbl).toLowerCase() || `slot-${idx + 1}`,
+        label: lbl
+      }));
+
+      const newType = {
+        id,
+        label,
+        icon: $('#nt-icon').value.trim() || '📦',
+        prefix,
+        folder: cleanCode(label) || 'Custom',
+        unit: $('#nt-unit').value === 'pair' ? 'pair' : 'pc',
+        defaultMode: $('#nt-mode').value === 'sized' ? 'sized' : 'onesize',
+        defaultPreset: $('#nt-preset').value || 'alpha',
+        cats: uniq(rawCats),
+        slots
+      };
+
+      customTaxonomy.types.push(newType);
+      saveTaxonomy();
+
+      // Switch immediately to the new type on Capture
+      cur.type = newType.id;
+      cur.sizeMode = newType.defaultMode;
+      cur.preset = newType.defaultPreset;
+      cur.category = newType.cats[0] || '';
+      if (!cur.skuManual && !cur.orig) cur.sku = cur.name.trim() ? nextAutoSku(newType.id, null, cur.name) : '';
+
+      $('#dlg-type').close();
+      renderCapture();
+      markDirty();
+      showToast(`Added product type "${label}"!`);
+    });
+
+    // Category quick-pick chips & "+ Add category" dialog
+    $('#cat-chips').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-pick-cat]');
+      if (!btn) return;
+      const val = btn.dataset.pickCat;
+      cur.category = cur.category.trim().toLowerCase() === val.toLowerCase() ? '' : val;
+      $('#f-category').value = cur.category;
+      $('#cat-chips').querySelectorAll('[data-pick-cat]').forEach((c) =>
+        c.classList.toggle('on', cur.category.trim().toLowerCase() === c.dataset.pickCat.toLowerCase())
+      );
+      markDirty();
+    });
+
+    $('#btn-add-cat').addEventListener('click', () => {
+      const t = typeOf(cur.type);
+      $('#dlg-cat-sub').textContent = `This category will be saved under "${t.icon} ${t.label}" so you can pick it in 1 tap.`;
+      const existing = categoriesForType(cur.type).map((c) => c.toLowerCase());
+      const typed = cur.category.trim();
+      $('#nc-name').value = (typed && !existing.includes(typed.toLowerCase())) ? typed : '';
+      $('#dlg-cat').showModal();
+      $('#nc-name').focus();
+    });
+    $('#btn-cat-close').addEventListener('click', () => $('#dlg-cat').close());
+    $('#btn-cat-cancel').addEventListener('click', () => $('#dlg-cat').close());
+
+    $('#form-cat').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = $('#nc-name').value.trim();
+      if (!name) return showToast('Enter a category name.');
+      addCustomCategory(cur.type, name);
+      cur.category = name;
+      $('#dlg-cat').close();
+      renderCapture();
+      markDirty();
+      showToast(`Added category "${name}"`);
+    });
+
+    // Product Type switch (and "+ Add Type" button)
+    $('#type-grid').addEventListener('click', (e) => {
+      if (e.target.closest('#btn-grid-add-type')) {
+        openAddTypeDialog();
+        return;
+      }
+      const btn = e.target.closest('[data-type]');
+      if (!btn) return;
+      const newType = btn.dataset.type;
+      if (newType === cur.type) return;
+      const t = typeOf(newType);
+      const prevDefaultMode = typeOf(cur.type).defaultMode;
+      cur.type = newType;
+      cur.preset = t.defaultPreset;
+      // Switch sizing mode automatically if user hasn't entered sizes yet
+      const hasSizes = cur.variants.some((v) => v.sizes.length > 0);
+      if (!hasSizes || cur.sizeMode === prevDefaultMode) {
+        cur.sizeMode = hasSizes ? 'sized' : t.defaultMode;
+      }
+      if (!cur.skuManual && !cur.orig) cur.sku = cur.name.trim() ? nextAutoSku(newType, null, cur.name) : '';
+      renderCapture();
+      markDirty();
+    });
+
+    // Text inputs
+    const fieldMap = [
+      ['#f-name', 'name'], ['#f-category', 'category'], ['#f-brand', 'brand'],
+      ['#f-price', 'price'], ['#f-cost', 'costPrice'], ['#f-location', 'location'],
+      ['#f-barcode', 'barcode'], ['#f-material', 'material'], ['#f-condition', 'condition'],
+      ['#f-notes', 'notes']
+    ];
+    for (const [sel, key] of fieldMap) {
+      $(sel).addEventListener('input', (e) => {
+        cur[key] = e.target.value;
+        if (key === 'name' && !cur.skuManual && !cur.orig) {
+          cur.sku = cur.name.trim() ? nextAutoSku(cur.type, null, cur.name) : '';
+          $('#f-sku').value = cur.sku;
+          renderSkuDuplicateWarning();
+        }
+        if (key === 'price' || key === 'costPrice') renderMargin();
+        if (key === 'category') {
+          const val = cur.category.trim().toLowerCase();
+          $('#cat-chips').querySelectorAll('[data-pick-cat]').forEach((c) =>
+            c.classList.toggle('on', val === c.dataset.pickCat.toLowerCase())
+          );
+        }
+        markDirty();
+      });
+    }
+    $('#btn-open-dup').addEventListener('click', () => {
+      const dupSku = $('#sku-dup-warn').dataset.dupSku;
+      if (dupSku) openForEdit(dupSku);
+    });
+    $('#f-name').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); $('#f-category').focus(); }
+    });
+
+    $('#f-sku').addEventListener('input', (e) => {
+      cur.sku = e.target.value;
+      cur.skuManual = e.target.value.trim().length > 0;
+      renderSkuDuplicateWarning();
+      markDirty();
+    });
+    $('#btn-gen-sku').addEventListener('click', () => {
+      cur.skuManual = false;
+      cur.sku = nextAutoSku(cur.type, cur.orig, cur.name);
+      $('#f-sku').value = cur.sku;
+      renderSkuDuplicateWarning();
+      markDirty();
+      showToast(`SKU set to ${cur.sku}`);
+    });
+
+    // Gender chips
+    $('#gender-chips').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-gender]');
+      if (!btn) return;
+      cur.gender = cur.gender === btn.dataset.gender ? '' : btn.dataset.gender;
+      renderCapture();
+      markDirty();
+    });
+
+    // Barcode scan (in capture form)
+    $('#in-scan').addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      showToast('Reading barcode…', 4000);
+      const code = await decodeBarcodeFromFile(file);
+      if (!code) return showToast('No barcode found. Hold steady in good light or type it.');
+      const existing = [...mem.values()].find((p) => p.barcode === code && p.sku !== cur.orig);
+      if (existing && await confirmDialog(`Barcode belongs to "${existing.name}" (${existing.sku}). Open it to edit?`, { title: 'Product Found', okText: 'Open Product' })) {
+        return openForEdit(existing.sku, true);
+      }
+      cur.barcode = code;
+      $('#f-barcode').value = code;
+      markDirty();
+      showToast(`Scanned: ${code}`);
+    });
+
+    // Variants
+    $('#f-color').addEventListener('input', (e) => {
+      V().color = e.target.value;
+      const chip = document.querySelector(`#var-chips [data-vi="${cur.vi}"]`);
+      if (chip) {
+        const cnt = variantUnits(V(), cur.sizeMode);
+        chip.textContent = `${V().color.trim() || (cur.variants.length === 1 ? 'Default' : `Variant ${cur.vi + 1}`)} · ${cnt}`;
+      }
+      const tagName = V().color.trim() ? `— ${V().color.trim()}` : '';
+      $('#lbl-stock-for').textContent = tagName;
+      $('#lbl-photo-for').textContent = tagName;
+      markDirty();
+    });
+
+    $('#var-chips').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-vi]');
+      if (!btn) return;
+      cur.vi = Number(btn.dataset.vi);
+      renderCapture();
+      markDirty();
+    });
+
+    $('#btn-add-var').addEventListener('click', () => {
+      if (!V().color.trim()) {
+        $('#f-color').focus();
+        return showToast('Name the current colour/style first.');
+      }
+      cur.variants.push(mkVariant(''));
+      cur.vi = cur.variants.length - 1;
+      renderCapture();
+      $('#f-color').focus();
+      markDirty();
+    });
+
+    $('#btn-rm-var').addEventListener('click', async () => {
+      if (cur.variants.length <= 1) return;
+      if (await confirmDialog('Remove this variant along with its stock and photos?', { title: 'Remove Variant', okText: 'Remove', danger: true })) {
+        cur.variants.splice(cur.vi, 1);
+        cur.vi = Math.max(0, cur.vi - 1);
+        renderCapture();
+        markDirty();
+      }
+    });
+
+    // Sizing Mode switch
+    $('#mode-onesize').addEventListener('click', () => {
+      if (cur.sizeMode === 'onesize') return;
+      cur.sizeMode = 'onesize';
+      for (const vr of cur.variants) {
+        if (vr.sizes.length) vr.qty = vr.sizes.reduce((a, s) => a + s.qty, 0);
+      }
+      renderCapture();
+      markDirty();
+    });
+    $('#mode-sized').addEventListener('click', () => {
+      if (cur.sizeMode === 'sized') return;
+      cur.sizeMode = 'sized';
+      renderCapture();
+      markDirty();
+    });
+
+    // One-size controls
+    $('#os-minus').addEventListener('click', () => {
+      V().qty = Math.max(0, (Number(V().qty) || 0) - 1);
+      renderCapture();
+      markDirty();
+    });
+    $('#os-plus').addEventListener('click', () => {
+      V().qty = (Number(V().qty) || 0) + 1;
+      renderCapture();
+      markDirty();
+    });
+    $('#os-qty').addEventListener('input', (e) => {
+      V().qty = Math.max(0, Math.floor(Number(e.target.value) || 0));
+      markDirty();
+    });
+    document.querySelectorAll('[data-os-add]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        V().qty = (Number(V().qty) || 0) + Number(btn.dataset.osAdd);
+        renderCapture();
+        markDirty();
+      });
+    });
+
+    // Sized controls
+    $('#preset-tabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-preset]');
+      if (!btn) return;
+      cur.preset = btn.dataset.preset;
+      renderCapture();
+    });
+
+    $('#size-grid').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-qsize]');
+      if (!btn) return;
+      const sz = btn.dataset.qsize;
+      const found = V().sizes.find((s) => s.size.toLowerCase() === sz.toLowerCase());
+      if (found) found.qty += 1;
+      else V().sizes.push({ size: sz, qty: 1 });
+      sortSizes(V().sizes);
+      renderCapture();
+      markDirty();
+    });
+
+    $('#cs-minus').addEventListener('click', () => {
+      $('#f-custom-qty').value = Math.max(1, (parseInt($('#f-custom-qty').value, 10) || 1) - 1);
+    });
+    $('#cs-plus').addEventListener('click', () => {
+      $('#f-custom-qty').value = (parseInt($('#f-custom-qty').value, 10) || 0) + 1;
+    });
+
+    const addCustomSize = () => {
+      const sz = $('#f-custom-size').value.trim();
+      const q = Math.max(1, parseInt($('#f-custom-qty').value, 10) || 1);
+      if (!sz) return showToast('Enter a size first.');
+      const found = V().sizes.find((s) => s.size.toLowerCase() === sz.toLowerCase());
+      if (found) found.qty += q;
+      else V().sizes.push({ size: sz, qty: q });
+      sortSizes(V().sizes);
+      $('#f-custom-size').value = '';
+      $('#f-custom-qty').value = '1';
+      renderCapture();
+      markDirty();
+      $('#f-custom-size').focus();
+    };
+    $('#btn-add-size').addEventListener('click', addCustomSize);
+    ['#f-custom-size', '#f-custom-qty'].forEach((s) => {
+      $(s).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addCustomSize(); } });
+    });
+
+    $('#selected-sizes').addEventListener('click', (e) => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      const list = V().sizes;
+      if (btn.dataset.srm !== undefined) {
+        list.splice(Number(btn.dataset.srm), 1);
+      } else if (btn.dataset.sd !== undefined) {
+        const idx = Number(btn.dataset.sd);
+        const next = list[idx].qty + Number(btn.dataset.step);
+        if (next <= 0) list.splice(idx, 1);
+        else list[idx].qty = next;
+      } else return;
+      renderCapture();
+      markDirty();
+    });
+
+    $('#btn-copy-sizes').addEventListener('click', () => {
+      const other = cur.variants.find((vr, idx) => idx !== cur.vi && vr.sizes.length > 0);
+      if (!other) return;
+      V().sizes = other.sizes.map((s) => ({ ...s }));
+      renderCapture();
+      markDirty();
+      showToast('Copied sizes from other variant.');
+    });
+
+    // Photos
+    $('#photo-grid').addEventListener('click', (e) => {
+      const rmBtn = e.target.closest('[data-px]');
+      if (rmBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        const k = rmBtn.dataset.px;
+        delete V().photos[k];
+        if (Array.isArray(V().aiSlots)) V().aiSlots = V().aiSlots.filter((s) => s !== k);
+        renderCapture();
+        markDirty();
+        return;
+      }
+      const previewEl = e.target.closest('[data-preview]');
+      if (previewEl) openLightbox(previewEl.dataset.preview);
+    });
+    $('#photo-grid').addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const previewEl = e.target.closest('[data-preview]');
+      if (previewEl) { e.preventDefault(); openLightbox(previewEl.dataset.preview); }
+    });
+
+    $('#photo-grid').addEventListener('change', async (e) => {
+      const slot = e.target.closest('[data-slot]');
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!slot || !file) return;
+      try {
+        await assignPhotoToSlot(slot.dataset.slot, file);
+      } catch (err) {
+        showToast('Could not process that photo.');
+      }
+    });
+
+    // Gallery multi-pick (fills empty standard slots first, then adds extra-N)
+    $('#in-gallery-extra').addEventListener('change', async (e) => {
+      const files = [...(e.target.files || [])];
+      e.target.value = '';
+      if (!files.length) return;
+      const v = V();
+      const baseSlots = typeOf(cur.type).slots.map((s) => s.id);
+      let added = 0;
+      for (const f of files) {
+        try {
+          const emptyBase = baseSlots.find((id) => !v.photos[id]);
+          await assignPhotoToSlot(emptyBase || '__extra__', f);
+          added++;
+        } catch (err) {}
+      }
+      if (added) showToast(`Added ${added} photo${added === 1 ? '' : 's'} from gallery.`);
+    });
+
+    // Lightbox actions
+    $('#btn-photo-close').addEventListener('click', closeLightbox);
+    $('#btn-photo-del').addEventListener('click', () => {
+      if (!lightboxState) return;
+      const k = lightboxState.slotId;
+      delete V().photos[k];
+      if (Array.isArray(V().aiSlots)) V().aiSlots = V().aiSlots.filter((s) => s !== k);
+      closeLightbox();
+      renderCapture();
+      markDirty();
+    });
+    $('#btn-photo-regen').addEventListener('click', async () => {
+      if (!lightboxState || aiBusy || !ensureAiKeyReady()) return;
+      const slotId = lightboxState.slotId;
+      const v = V();
+      const ref = getReferencePhotoBlob(v);
+      if (!ref) return;
+      closeLightbox();
+      aiBusy = true;
+      updateAiBarState(`Regenerating ${slotLabel(cur.type, slotId)}…`);
+      try {
+        const imgBlob = await callGeminiImage(ref.blob, buildViewPrompt(slotId, slotLabel(cur.type, slotId)));
+        v.photos[slotId] = imgBlob;
+        if (!Array.isArray(v.aiSlots)) v.aiSlots = [];
+        if (!v.aiSlots.includes(slotId)) v.aiSlots.push(slotId);
+        renderCapture();
+        markDirty();
+        openLightbox(slotId);
+        showToast(`✨ Regenerated ${slotLabel(cur.type, slotId)} photo!`);
+      } catch (err) {
+        showToast(explainAiError(err), 6000);
+      } finally {
+        aiBusy = false;
+        updateAiBarState();
+      }
+    });
+
+    // AI Studio action bar
+    $('#btn-ai-views').addEventListener('click', generateMissingViewsAI);
+    $('#btn-ai-clean').addEventListener('click', generateCleanStudioShotAI);
+    $('#btn-ai-fill').addEventListener('click', autoFillDetailsFromPhotoAI);
+    for (const sel of ['#in-retake-cam', '#in-retake-gal']) {
+      $(sel).addEventListener('change', async (e) => {
+        const f = e.target.files && e.target.files[0];
+        e.target.value = '';
+        if (!f || !lightboxState) return;
+        const slotId = lightboxState.slotId;
+        try {
+          await assignPhotoToSlot(slotId, f);
+          openLightbox(slotId);
+        } catch (err) {
+          showToast('Could not replace photo.');
+        }
+      });
+    }
+
+    // Edit banner actions
+    $('#btn-cancel-edit').addEventListener('click', () => $('#btn-clear').click());
+    $('#btn-clone-cur').addEventListener('click', () => {
+      if (cur.orig) duplicateProduct(cur.orig);
+    });
+
+    // Clear / Save
+    $('#btn-clear').addEventListener('click', async () => {
+      if (hasDraftData(cur) && !await confirmDialog(
+        cur.orig ? 'Cancel editing and discard your changes?' : 'Clear this unsaved draft?',
+        { title: cur.orig ? 'Cancel Edit' : 'Clear Draft', okText: 'Discard', danger: true }
+      )) return;
+      const keepType = cur.type;
+      cur = blankDraft(keepType);
+      $('#more-details').open = false;
+      renderCapture();
+      await saveDraft();
+    });
+
+    $('#btn-save').addEventListener('click', async () => {
+      const name = cur.name.trim();
+      if (!name) { $('#f-name').focus(); return showToast('Enter a product name first.'); }
+
+      let sku = cleanCode(cur.sku);
+      if (!sku) sku = nextAutoSku(cur.type, cur.orig, name);
+
+      // Block duplicate SKUs & offer to open the existing product instead
+      const dupBySku = findDuplicateBySku(sku, cur.orig);
+      if (dupBySku) {
+        const dt = typeOf(dupBySku.type);
+        const dq = productUnits(dupBySku);
+        const details = [dupBySku.name, dupBySku.brand, `${dq} ${dq === 1 ? dt.unit : dt.units}`].filter(Boolean).join(' · ');
+        const openExisting = await confirmDialog(
+          `SKU "${dupBySku.sku}" already exists (${details}). Duplicate SKUs are blocked — open the existing product to update stock or add a variant, or tap Cancel to change the SKU.`,
+          { title: 'SKU Already Exists', okText: 'Open Existing' }
+        );
+        if (openExisting) {
+          return openForEdit(dupBySku.sku, true);
+        }
+        $('#f-sku').focus();
+        $('#f-sku').select();
+        return;
+      }
+
+      // Variant validation
+      const colorNames = cur.variants.map((v) => v.color.trim().toLowerCase());
+      if (cur.variants.length > 1) {
+        const emptyIdx = colorNames.findIndex((n) => !n);
+        if (emptyIdx >= 0) {
+          cur.vi = emptyIdx;
+          renderCapture();
+          $('#f-color').focus();
+          return showToast('Give every colour/style variant a name.');
+        }
+      }
+      const dupIdx = colorNames.findIndex((n, i) => colorNames.indexOf(n) !== i);
+      if (dupIdx >= 0) {
+        cur.vi = dupIdx;
+        renderCapture();
+        $('#f-color').focus();
+        return showToast('Two variants have the same name.');
+      }
+
+      // Stock sanity check
+      const totalStock = cur.variants.reduce((a, v) => a + variantUnits(v, cur.sizeMode), 0);
+      if (totalStock === 0 && !await confirmDialog('Stock quantity is 0. Save anyway?', { title: 'Zero Stock', okText: 'Save Anyway' })) {
+        return;
+      }
+
+      const P = [...mem.values()];
+      const canon = (val, pool) => {
+        val = val.trim();
+        return pool.find((x) => x.toLowerCase() === val.toLowerCase()) || val;
+      };
+      const t = typeOf(cur.type);
+
+      const rec = {
+        sku,
+        ts: Date.now(),
+        type: cur.type,
+        sizeMode: cur.sizeMode,
+        name,
+        category: canon(cur.category, categoriesForType(cur.type)),
+        brand: canon(cur.brand, P.map((p) => p.brand)),
+        price: cur.price.trim(),
+        costPrice: cur.costPrice.trim(),
+        location: cur.location.trim(),
+        barcode: cur.barcode.trim(),
+        gender: cur.gender,
+        material: canon(cur.material, [...DEFAULT_MATERIALS, ...P.map((p) => p.material)]),
+        condition: cur.condition,
+        notes: cur.notes.trim(),
+        variants: cur.variants.map((v) => ({
+          color: v.color.trim(),
+          qty: cur.sizeMode === 'onesize' ? Math.max(0, Math.floor(Number(v.qty) || 0)) : v.sizes.reduce((a, s) => a + s.qty, 0),
+          sizes: cur.sizeMode === 'sized' ? v.sizes.map((s) => ({ ...s })) : [],
+          photos: { ...v.photos },
+          aiSlots: Array.isArray(v.aiSlots) ? [...v.aiSlots] : []
+        }))
+      };
+
+      if (rec.category) addCustomCategory(rec.type, rec.category);
+      const wasEdit = Boolean(cur.orig);
+      if (cur.orig && cur.orig !== sku) await dbDelete(cur.orig);
+      await dbPut(rec);
+
+      const keepType = cur.type;
+      cur = blankDraft(keepType);
+      $('#more-details').open = false;
+      renderCapture();
+      await saveDraft();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      showToast(`${wasEdit ? 'Updated' : 'Saved'} "${rec.name}" (${rec.sku})`);
+    });
+
+    // Inventory tab controls
+    $('#inv-search').addEventListener('input', renderInventory);
+    $('#inv-cat-filter').addEventListener('change', renderInventory);
+    $('#inv-sort').addEventListener('change', renderInventory);
+    $('#inv-type-filters').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-ftype]');
+      if (!btn) return;
+      invTypeFilter = btn.dataset.ftype;
+      renderInventory();
+    });
+
+    $('#in-scan-find').addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      showToast('Scanning barcode…', 4000);
+      const code = await decodeBarcodeFromFile(file);
+      if (!code) return showToast('No barcode detected.');
+      const match = [...mem.values()].find((p) => p.barcode === code || p.sku.toLowerCase() === code.toLowerCase());
+      if (match) {
+        openForEdit(match.sku);
+        showToast(`Found "${match.name}"`);
+      } else {
+        $('#inv-search').value = code;
+        renderInventory();
+        showToast(`No product matches barcode "${code}".`);
+      }
+    });
+
+    $('#inv-list').addEventListener('click', async (e) => {
+      const delBtn = e.target.closest('[data-del]');
+      if (delBtn) {
+        const sku = delBtn.dataset.del;
+        const item = mem.get(sku);
+        if (item && await confirmDialog(`Delete "${item.name}" (${item.sku}) permanently?`, { title: 'Delete Product', okText: 'Delete', danger: true })) {
+          await dbDelete(sku);
+          renderInventory();
+          showToast(`Deleted "${item.name}"`);
+        }
+        return;
+      }
+      const dupBtn = e.target.closest('[data-dup]');
+      if (dupBtn) return duplicateProduct(dupBtn.dataset.dup);
+      const editEl = e.target.closest('[data-edit]');
+      if (editEl) return openForEdit(editEl.dataset.edit);
+    });
+
+    // Export buttons
+    $('#btn-exp-zip').addEventListener('click', exportZip);
+    $('#btn-exp-csv').addEventListener('click', () => {
+      if (!mem.size) return showToast('Nothing saved to export.');
+      saveFile(`inventory-${stamp()}.csv`, new Blob([buildInventoryCsv()], { type: 'text/csv;charset=utf-8' }));
+    });
+    $('#btn-exp-woo').addEventListener('click', () => {
+      if (!mem.size) return showToast('Nothing saved to export.');
+      saveFile(`woocommerce-${stamp()}.csv`, new Blob([buildWooCsv()], { type: 'text/csv;charset=utf-8' }));
+    });
+
+    // Settings dialog controls
+    $('#theme-seg').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-theme]');
+      if (!btn) return;
+      applyTheme(btn.dataset.theme);
+    });
+
+    $('#set-currency').addEventListener('input', (e) => {
+      settings.currency = e.target.value.trim();
+      saveSettings();
+      renderMargin();
+      if (activeTab === 'inventory') renderInventory();
+    });
+    $('#set-photo-quality').addEventListener('change', (e) => {
+      settings.photoQuality = e.target.value;
+      saveSettings();
+    });
+    $('#set-photo-folders').addEventListener('change', (e) => {
+      settings.photoFolders = e.target.value;
+      saveSettings();
+    });
+    $('#set-woo-base').addEventListener('input', (e) => {
+      settings.wooBaseUrl = e.target.value.trim();
+      saveSettings();
+    });
+    $('#set-ai-key').addEventListener('input', (e) => {
+      settings.aiKey = e.target.value.trim();
+      saveSettings();
+      updateAiBarState();
+    });
+    $('#set-ai-model').addEventListener('change', (e) => {
+      settings.aiModel = e.target.value;
+      saveSettings();
+    });
+    $('#set-ai-style').addEventListener('change', (e) => {
+      settings.aiStyle = e.target.value;
+      saveSettings();
+    });
+
+    $('#in-import-zip').addEventListener('change', async (e) => {
+      const f = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!f) return;
+      await importZipFile(f);
+    });
+
+    $('#btn-wipe-all').addEventListener('click', async () => {
+      if (!mem.size) return showToast('Inventory is already empty.');
+      $('#dlg-settings').close();
+      if (!await confirmDialog(`Delete ALL ${mem.size} saved products? Make sure you exported a ZIP backup first!`, { title: 'Delete Everything', okText: 'Delete All', danger: true })) {
+        return;
+      }
+      for (const sku of [...mem.keys()]) await dbDelete(sku);
+      renderCapture();
+      renderInventory();
+      showToast('All saved products deleted.');
+    });
+  }
+
+  /* ==================== INIT ==================== */
+  async function init() {
+    loadSettings();
+    loadTaxonomy();
+    bindEvents();
+
+    // Register PWA service worker only when served over http(s) outside the Android APK WebView
+    if ('serviceWorker' in navigator && !window.AndroidBridge && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+
+    idb = await openDB();
+    if (!idb) {
+      showToast('Local storage unavailable here. Export a ZIP before closing.', 5000);
+    } else {
+      try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
+      try {
+        const all = (await idbTx('readonly', (s) => s.getAll())) || [];
+        for (const row of all) {
+          if (row.sku === '__draft__') {
+            if (row.cur && row.cur.variants) {
+              cur = { ...blankDraft(row.cur.type || 'shoes'), ...row.cur };
+              if (cur.gender || cur.material || cur.condition || cur.notes) $('#more-details').open = true;
+              showToast('Restored your unsaved draft.');
+            }
+          } else {
+            mem.set(row.sku, normalizeRecord(row));
+          }
+        }
+      } catch (e) { console.error(e); }
+    }
+
+    renderCapture();
+  }
+
+  init();
+})();

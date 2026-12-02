@@ -1,0 +1,20 @@
+# Private signing keys & secrets (keep local only)
+signing/
+.env
+.env.*
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Local exports & AI batch outputs
+*.zip
+*_photos/
+
+# Firebase CLI local logs/cache
+.firebase/
+firebase-debug.log
+firebase-debug.*.log
+firestore-debug.log
+ui-debug.log

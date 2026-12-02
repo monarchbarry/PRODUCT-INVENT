@@ -1,0 +1,545 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      var s = localStorage.getItem('color-scheme');
+      if (s === 'light' || s === 'dark') {
+        document.querySelector('meta[name="color-scheme"]').content = s;
+      }
+    } catch (e) {}
+  </script>
+  <meta name="theme-color" content="#1e40af">
+  <title>Stock Studio — Inventory Capture</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="app.css">
+  <script src="jszip.min.js" defer></script>
+  <script src="zxing.min.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/>
+            <path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>
+          </svg>
+        </span>
+        <div>
+          <h1 class="brand-title">Stock Studio</h1>
+          <p class="brand-sub" id="hdr-stats">0 products · 0 in stock</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" class="icon-btn" id="btn-export-quick" aria-label="Export &amp; Backup" title="Export &amp; Backup">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        </button>
+        <button type="button" class="icon-btn" id="btn-settings" aria-label="Settings &amp; Restore" title="Settings &amp; Restore">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ==================== CAPTURE VIEW ==================== -->
+    <section id="view-capture" class="view active" aria-label="Capture product">
+      <div class="edit-banner" id="edit-banner" hidden>
+        <div>
+          <strong id="edit-banner-title">Editing product</strong>
+          <span class="mut" id="edit-banner-sku"></span>
+        </div>
+        <div class="edit-banner-actions">
+          <button type="button" class="btn-sm" id="btn-clone-cur">Duplicate</button>
+          <button type="button" class="btn-sm" id="btn-cancel-edit">Cancel</button>
+        </div>
+      </div>
+
+      <!-- Product Type Selector -->
+      <div class="card">
+        <div class="sec-head">
+          <h2>1. Product Type</h2>
+          <span class="mut" id="draft-badge">Auto-saved draft</span>
+        </div>
+        <div class="type-grid" id="type-grid" role="radiogroup" aria-label="Product type"></div>
+      </div>
+
+      <!-- Core Details -->
+      <div class="card">
+        <h2>2. Product Details</h2>
+        <div class="field">
+          <label for="f-name">Product name <span class="req">*</span></label>
+          <input id="f-name" placeholder="e.g. Air Max 90, Silk Jacquard Tie, Braided Leather Belt" autocomplete="off" enterkeyhint="next">
+        </div>
+
+        <div class="field">
+          <div class="lbl-row">
+            <label for="f-category">Category</label>
+            <button type="button" class="btn-link-ac" id="btn-add-cat">＋ Add category</button>
+          </div>
+          <div class="cat-chips" id="cat-chips"></div>
+          <div class="grid-2" style="margin-bottom:0">
+            <input id="f-category" list="dl-cats" placeholder="Pick above or type new" autocomplete="off" aria-label="Category">
+            <input id="f-brand" list="dl-brands" placeholder="Brand" autocomplete="off" aria-label="Brand">
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="f-price">Selling price</label>
+            <input id="f-price" placeholder="0.00" inputmode="decimal" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="f-cost">Cost price</label>
+            <input id="f-cost" placeholder="0.00" inputmode="decimal" autocomplete="off">
+          </div>
+        </div>
+        <div class="margin-pill" id="margin-pill" hidden></div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="f-sku">SKU (enter existing or auto from name)</label>
+            <div class="input-group">
+              <input id="f-sku" placeholder="Auto from product name" autocomplete="off">
+              <button type="button" class="btn-icon-in" id="btn-gen-sku" title="Auto-form SKU from product name" aria-label="Auto-form SKU from product name">↻</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="f-location">Shelf / location</label>
+            <input id="f-location" list="dl-locs" placeholder="e.g. Rack A2, Drawer 3" autocomplete="off">
+          </div>
+        </div>
+        <div class="dup-warn" id="sku-dup-warn" hidden role="status" style="margin-top:-4px;margin-bottom:10px">
+          <span id="sku-dup-text"></span>
+          <button type="button" class="btn-sm" id="btn-open-dup">Open existing</button>
+        </div>
+
+        <div class="field">
+          <label for="f-barcode">Barcode / UPC / EAN</label>
+          <div class="row-inline">
+            <input id="f-barcode" placeholder="Optional barcode" autocomplete="off">
+            <label class="btn" id="lbl-scan">
+              📷 Scan
+              <input type="file" id="in-scan" accept="image/*" capture="environment" hidden>
+            </label>
+          </div>
+        </div>
+
+        <details class="more-details" id="more-details">
+          <summary>More details (Gender, Material, Condition, Notes)</summary>
+          <div class="more-body">
+            <div class="field">
+              <label>Gender</label>
+              <div class="chips" id="gender-chips"></div>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="f-material">Material</label>
+                <input id="f-material" list="dl-materials" placeholder="e.g. Leather, Silk, Steel" autocomplete="off">
+              </div>
+              <div class="field">
+                <label for="f-condition">Condition</label>
+                <select id="f-condition">
+                  <option value="">Not specified</option>
+                  <option value="New with box/tag">New with box / tag</option>
+                  <option value="New without box">New without box</option>
+                  <option value="Pre-owned">Pre-owned</option>
+                  <option value="Display / Sample">Display / Sample</option>
+                </select>
+              </div>
+            </div>
+            <div class="field">
+              <label for="f-notes">Notes / Description</label>
+              <textarea id="f-notes" rows="2" placeholder="Measurements, buckle finish, defects, supplier, WooCommerce description…"></textarea>
+            </div>
+          </div>
+        </details>
+
+        <datalist id="dl-cats"></datalist>
+        <datalist id="dl-brands"></datalist>
+        <datalist id="dl-locs"></datalist>
+        <datalist id="dl-materials"></datalist>
+      </div>
+
+      <!-- Colours / Styles (Variants) -->
+      <div class="card">
+        <div class="sec-head">
+          <h2>3. Colour / Style Variants</h2>
+          <button type="button" class="btn-link" id="btn-rm-var" hidden>Remove variant</button>
+        </div>
+        <div class="chips" id="var-chips"></div>
+        <div class="row-inline">
+          <input id="f-color" placeholder="Colour or style, e.g. Black, Navy Striped, Gold" autocomplete="off">
+          <button type="button" class="btn" id="btn-add-var">＋ Variant</button>
+        </div>
+      </div>
+
+      <!-- Stock & Sizing -->
+      <div class="card">
+        <div class="sec-head">
+          <h2>4. Stock &amp; Sizes <span class="sub-tag" id="lbl-stock-for"></span></h2>
+          <div class="seg" role="group" aria-label="Sizing mode">
+            <button type="button" class="seg-btn" id="mode-onesize" data-mode="onesize">One Size</button>
+            <button type="button" class="seg-btn" id="mode-sized" data-mode="sized">Sized</button>
+          </div>
+        </div>
+
+        <!-- One Size Mode -->
+        <div id="box-onesize" hidden>
+          <div class="onesize-row">
+            <div>
+              <div class="onesize-title">Quantity in stock</div>
+              <div class="mut" id="onesize-unit-hint">Counted in pieces</div>
+            </div>
+            <div class="stepper">
+              <button type="button" class="step-btn" id="os-minus" aria-label="Decrease quantity">−</button>
+              <input id="os-qty" class="step-val" type="number" min="0" inputmode="numeric" value="1" aria-label="Quantity">
+              <button type="button" class="step-btn" id="os-plus" aria-label="Increase quantity">+</button>
+            </div>
+          </div>
+          <div class="quick-qty-bar">
+            <button type="button" class="chip-mini" data-os-add="1">+1</button>
+            <button type="button" class="chip-mini" data-os-add="2">+2</button>
+            <button type="button" class="chip-mini" data-os-add="5">+5</button>
+            <button type="button" class="chip-mini" data-os-add="10">+10</button>
+          </div>
+        </div>
+
+        <!-- Sized Mode -->
+        <div id="box-sized" hidden>
+          <div class="preset-bar">
+            <div class="chips" id="preset-tabs"></div>
+          </div>
+          <p class="mut small-hint">Tap a size to add +1 to stock (tap again to add more):</p>
+          <div class="size-grid" id="size-grid"></div>
+
+          <div class="divider-label">Custom size</div>
+          <div class="row-inline">
+            <input id="f-custom-size" placeholder="Size (e.g. 42.5, 95cm, XL)" enterkeyhint="done" style="flex:1 1 110px">
+            <button type="button" class="btn-sq" id="cs-minus" aria-label="Less">−</button>
+            <input id="f-custom-qty" class="qty-in" inputmode="numeric" value="1" aria-label="Quantity">
+            <button type="button" class="btn-sq" id="cs-plus" aria-label="More">+</button>
+            <button type="button" class="btn btn-primary" id="btn-add-size">Add</button>
+          </div>
+
+          <div class="selected-sizes" id="selected-sizes"></div>
+          <button type="button" class="btn btn-full" id="btn-copy-sizes" hidden style="margin-top:8px">Copy sizes from another variant</button>
+        </div>
+      </div>
+
+      <!-- Photos -->
+      <div class="card">
+        <div class="sec-head">
+          <h2>5. Photos <span class="sub-tag" id="lbl-photo-for"></span></h2>
+          <label class="btn-sm" id="lbl-gallery-extra">
+            🖼️ From Gallery
+            <input type="file" id="in-gallery-extra" accept="image/*" multiple hidden>
+          </label>
+        </div>
+        <p class="mut small-hint" id="photo-hint">Snap just 1 clear photo — then use AI below to generate the other studio angles, or shoot them manually.</p>
+        <div class="photo-grid" id="photo-grid"></div>
+        <div class="ai-bar" id="ai-bar">
+          <div class="ai-bar-head">
+            <span>✨ AI Photo Studio</span>
+            <span class="mut" id="ai-status">Snap 1 photo to enable</span>
+          </div>
+          <div class="ai-bar-btns">
+            <button type="button" class="btn btn-ai" id="btn-ai-views">✨ Generate Missing Views</button>
+            <button type="button" class="btn btn-sm" id="btn-ai-clean">🪄 Clean Studio Shot</button>
+            <button type="button" class="btn btn-sm" id="btn-ai-fill">📝 Auto-Fill Details</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Save Actions -->
+      <div class="save-bar">
+        <button type="button" class="btn btn-primary btn-lg" id="btn-save" style="flex:1">Save &amp; Next Product</button>
+        <button type="button" class="btn btn-lg" id="btn-clear">Clear</button>
+      </div>
+    </section>
+
+    <!-- ==================== INVENTORY VIEW ==================== -->
+    <section id="view-inventory" class="view" aria-label="Saved inventory" hidden>
+      <div class="stats-strip" id="inv-stats"></div>
+
+      <div class="card">
+        <div class="row-inline" style="margin-top:0">
+          <input id="inv-search" type="search" placeholder="Search name, SKU, brand, shelf, barcode…">
+          <label class="btn" id="lbl-scan-find" title="Scan barcode to find product">
+            📷 Find
+            <input type="file" id="in-scan-find" accept="image/*" capture="environment" hidden>
+          </label>
+        </div>
+        <div class="chips filter-chips" id="inv-type-filters"></div>
+        <div class="grid-2" style="margin-top:8px">
+          <select id="inv-cat-filter" aria-label="Filter by category"><option value="">All categories</option></select>
+          <select id="inv-sort" aria-label="Sort inventory">
+            <option value="newest">Newest first</option>
+            <option value="name">Name A–Z</option>
+            <option value="stock-desc">Highest stock</option>
+            <option value="stock-asc">Lowest stock</option>
+            <option value="price-desc">Highest price</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="inv-list" class="inv-list"></div>
+
+      <div class="card export-card">
+        <h2>Export &amp; Backup</h2>
+        <div class="export-actions">
+          <button type="button" class="btn btn-primary btn-full" id="btn-exp-zip">
+            📦 Export Full ZIP (Excel CSV + WooCommerce CSV + Photos + Backup)
+          </button>
+          <div class="grid-2">
+            <button type="button" class="btn" id="btn-exp-csv">📊 Excel / Sheets CSV</button>
+            <button type="button" class="btn" id="btn-exp-woo">🛒 WooCommerce CSV</button>
+          </div>
+        </div>
+        <p class="mut small-hint" style="margin-top:8px">
+          ZIP includes <code>inventory.csv</code>, <code>woocommerce.csv</code>, <code>backup.json</code> (for restoring onto any phone), and organized <code>photos/</code>.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <!-- Bottom Tab Navigation -->
+  <nav class="tabbar" aria-label="Main navigation">
+    <button type="button" class="tab active" id="tab-capture" data-tab="capture" aria-current="page">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+      <span>Capture</span>
+    </button>
+    <button type="button" class="tab" id="tab-inventory" data-tab="inventory">
+      <span class="tab-icon-wrap">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+        <span class="tab-badge" id="tab-count">0</span>
+      </span>
+      <span>Inventory</span>
+    </button>
+  </nav>
+
+  <!-- ==================== NATIVE MODALS (<dialog>) ==================== -->
+
+  <!-- Confirm Dialog -->
+  <dialog id="dlg-confirm" class="modal" aria-labelledby="dlg-confirm-title">
+    <h1 id="dlg-confirm-title" class="modal-title">Confirm</h1>
+    <p id="dlg-confirm-msg" class="modal-msg"></p>
+    <form method="dialog" class="modal-actions">
+      <button type="submit" value="cancel" class="btn" autofocus>Cancel</button>
+      <button type="submit" value="ok" class="btn btn-primary" id="dlg-confirm-ok">OK</button>
+    </form>
+  </dialog>
+
+  <!-- Photo Lightbox Dialog -->
+  <dialog id="dlg-photo" class="modal modal-photo" closedby="any" aria-labelledby="dlg-photo-title">
+    <div class="modal-head">
+      <h1 id="dlg-photo-title" class="modal-title">Photo</h1>
+      <button type="button" class="icon-btn" id="btn-photo-close" aria-label="Close photo">✕</button>
+    </div>
+    <div class="lightbox-wrap">
+      <img id="lightbox-img" alt="Product photo preview">
+    </div>
+    <div class="lightbox-actions">
+      <label class="btn">
+        📷 Retake
+        <input type="file" id="in-retake-cam" accept="image/*" capture="environment" hidden>
+      </label>
+      <label class="btn">
+        🖼️ Replace
+        <input type="file" id="in-retake-gal" accept="image/*" hidden>
+      </label>
+      <button type="button" class="btn btn-ai" id="btn-photo-regen" title="Regenerate this angle with AI">✨ AI</button>
+      <button type="button" class="btn btn-danger" id="btn-photo-del">Delete</button>
+    </div>
+  </dialog>
+
+  <!-- Settings & Backup/Restore Dialog -->
+  <dialog id="dlg-settings" class="modal modal-sheet" closedby="any" aria-labelledby="dlg-settings-title">
+    <div class="modal-head">
+      <h1 id="dlg-settings-title" class="modal-title">Settings &amp; Backup</h1>
+      <button type="button" class="icon-btn" id="btn-settings-close" aria-label="Close settings">✕</button>
+    </div>
+
+    <div class="set-sec">
+      <h3>Backup &amp; Restore</h3>
+      <p class="mut small-hint">Import a Stock Studio ZIP or an older Shoe Stock ZIP to restore products &amp; photos onto this device.</p>
+      <div class="row-inline">
+        <label class="btn btn-primary btn-full">
+          📥 Import / Restore ZIP
+          <input type="file" id="in-import-zip" accept=".zip,application/zip,application/octet-stream" hidden>
+        </label>
+      </div>
+    </div>
+
+    <div class="set-sec">
+      <h3>Appearance</h3>
+      <div class="seg seg-3" id="theme-seg" role="radiogroup" aria-label="Color scheme">
+        <button type="button" class="seg-btn" data-theme="system">System</button>
+        <button type="button" class="seg-btn" data-theme="light">Light</button>
+        <button type="button" class="seg-btn" data-theme="dark">Dark</button>
+      </div>
+    </div>
+
+    <div class="set-sec">
+      <h3>Export Preferences</h3>
+      <div class="field">
+        <label for="set-currency">Currency symbol (display only)</label>
+        <input id="set-currency" placeholder="e.g. $, €, £, ₦" maxlength="5">
+      </div>
+      <div class="field">
+        <label for="set-photo-quality">Photo resolution</label>
+        <select id="set-photo-quality">
+          <option value="1200:0.8">Compact (1200px — smallest ZIP)</option>
+          <option value="1600:0.85">Standard (1600px — balanced)</option>
+          <option value="2048:0.9">High (2048px — sharp store photos)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="set-photo-folders">Photo folder structure in ZIP</label>
+        <select id="set-photo-folders">
+          <option value="by-type">Organized by type (photos/Shoes/..., photos/Ties/...)</option>
+          <option value="flat">Flat folder (photos/SKU_color_slot.jpg)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="set-woo-base">WooCommerce photo base URL (optional)</label>
+        <input id="set-woo-base" placeholder="https://yourstore.com/wp-content/uploads/2026/12/" autocomplete="off">
+        <p class="mut small-hint">If set, WooCommerce CSV puts full image URLs ready for import. Otherwise it lists filenames.</p>
+      </div>
+    </div>
+
+    <div class="set-sec">
+      <h3>✨ Gemini AI Studio</h3>
+      <p class="mut small-hint">Snap 1 photo and let Google Gemini generate missing product views or auto-fill details. Stored locally on this device only. (Works live in Chrome/PWA; for offline APK, use <code>ai_studio.py</code> on your exported ZIP.)</p>
+      <div class="field">
+        <label for="set-ai-key">Gemini API key (from aistudio.google.com)</label>
+        <input id="set-ai-key" type="password" placeholder="AIza..." autocomplete="off">
+      </div>
+      <div class="grid-2">
+        <div class="field">
+          <label for="set-ai-model">Image model</label>
+          <select id="set-ai-model">
+            <option value="gemini-nano-banana-2.1">Nano Banana 2.1 (Latest Studio)</option>
+            <option value="gemini-3.1-flash-image">Gemini 3.1 Flash Image (Fast HD)</option>
+            <option value="gemini-2.5-flash-image">Gemini 2.5 Flash Image (Classic)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="set-ai-style">Studio background</label>
+          <select id="set-ai-style">
+            <option value="white">Pure white studio</option>
+            <option value="boutique">Warm light-gray studio</option>
+            <option value="match">Match original background</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div class="set-sec">
+      <h3>Custom Product Types &amp; Categories</h3>
+      <p class="mut small-hint">Manage product types and sub-categories you added. They are also saved inside your ZIP backups.</p>
+      <div id="custom-types-list" class="custom-list"></div>
+      <button type="button" class="btn btn-full" id="btn-settings-add-type" style="margin-top:8px">＋ Add New Product Type</button>
+    </div>
+
+    <div class="set-sec">
+      <h3>Data</h3>
+      <button type="button" class="btn btn-danger btn-full" id="btn-wipe-all">Delete All Saved Products</button>
+    </div>
+  </dialog>
+
+  <!-- Add / Edit Custom Product Type Dialog -->
+  <dialog id="dlg-type" class="modal modal-sheet" closedby="any" aria-labelledby="dlg-type-title">
+    <div class="modal-head">
+      <h1 id="dlg-type-title" class="modal-title">Add Product Type</h1>
+      <button type="button" class="icon-btn" id="btn-type-close" aria-label="Close">✕</button>
+    </div>
+    <form id="form-type">
+      <div class="field">
+        <label for="nt-name">Type name <span class="req">*</span></label>
+        <input id="nt-name" placeholder="e.g. Perfumes, Shirts, Suits, Caps, Socks" autocomplete="off" required>
+      </div>
+      <div class="field">
+        <label>Icon</label>
+        <div class="chips" id="nt-icon-chips"></div>
+        <input id="nt-icon" placeholder="Emoji icon (e.g. 👕)" maxlength="4" style="margin-top:4px">
+      </div>
+      <div class="grid-2">
+        <div class="field">
+          <label for="nt-mode">Default sizing</label>
+          <select id="nt-mode">
+            <option value="onesize">One Size (Qty only)</option>
+            <option value="sized">Sized (Quick-tap grid)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="nt-unit">Unit</label>
+          <select id="nt-unit">
+            <option value="pc">Pieces (pcs)</option>
+            <option value="pair">Pairs (pairs)</option>
+          </select>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="field">
+          <label for="nt-preset">Size grid preset</label>
+          <select id="nt-preset">
+            <option value="alpha">S–XXL (Clothing)</option>
+            <option value="eu">EU Shoes (36–46)</option>
+            <option value="us">US Shoes (6–13)</option>
+            <option value="uk">UK Shoes (4–12)</option>
+            <option value="belt_cm">Belt cm (80–120)</option>
+            <option value="belt_in">Belt in (30–44)</option>
+            <option value="bracelet_cm">Wrist cm (16–22)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="nt-prefix">SKU prefix</label>
+          <input id="nt-prefix" placeholder="Auto (e.g. PF)" maxlength="4" autocomplete="off">
+        </div>
+      </div>
+      <div class="field">
+        <label for="nt-cats">Sub-categories (comma-separated, optional)</label>
+        <input id="nt-cats" placeholder="e.g. Dress Shirt, Polo, T-Shirt" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="nt-slots">Photo slots (comma-separated)</label>
+        <input id="nt-slots" value="Front, Back, Detail, Tag / Box" autocomplete="off">
+      </div>
+      <div class="modal-actions" style="margin-top:14px">
+        <button type="button" class="btn" id="btn-type-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary">Add Type</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Add Sub-Category Dialog -->
+  <dialog id="dlg-cat" class="modal" closedby="any" aria-labelledby="dlg-cat-title">
+    <div class="modal-head">
+      <h1 id="dlg-cat-title" class="modal-title">Add Category</h1>
+      <button type="button" class="icon-btn" id="btn-cat-close" aria-label="Close">✕</button>
+    </div>
+    <p class="mut small-hint" id="dlg-cat-sub"></p>
+    <form id="form-cat">
+      <div class="field">
+        <label for="nc-name">Category name <span class="req">*</span></label>
+        <input id="nc-name" placeholder="e.g. Oxford, Tie Bar, Loafers, Silk Scarf" autocomplete="off" required>
+      </div>
+      <div class="modal-actions" style="margin-top:14px">
+        <button type="button" class="btn" id="btn-cat-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Category</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Toast Region (Popover API + live region fallback) -->
+  <div role="region" aria-label="Notifications" id="toast-region"></div>
+  <p class="sr-only">Status notifications</p>
+  <div id="sr-announce" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>
