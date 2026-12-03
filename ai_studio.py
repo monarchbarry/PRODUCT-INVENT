@@ -249,10 +249,11 @@ def rebuild_inventory_csv(products: list[dict], types: dict) -> str:
             else:
                 sizes = v.get("sizes") or [{"size": "", "qty": 0}]
                 for s in sizes:
+                    sloc = (s.get("location") or vloc or "").strip()
                     w.writerow([
                         p.get("sku", ""), p.get("name", ""), t["label"], p.get("category", ""), p.get("brand", ""),
                         p.get("gender", ""), p.get("material", ""), p.get("condition", ""),
-                        p.get("costPrice", ""), p.get("price", ""), margin, vloc,
+                        p.get("costPrice", ""), p.get("price", ""), margin, sloc,
                         p.get("barcode", ""), p.get("notes", ""), v.get("color", ""), "Sized", s.get("size", ""),
                         s.get("qty", 0), t["units"], photos,
                     ])

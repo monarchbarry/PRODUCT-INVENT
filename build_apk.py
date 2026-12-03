@@ -290,6 +290,7 @@ def main():
     index_html = index_html.replace('  <link rel="manifest" href="manifest.webmanifest">\n', "")
     index_html = index_html.replace('  <script src="firebase-config.js" defer></script>\n', "")
     index_html = index_html.replace('  <script type="module" src="firebase-sync.js"></script>\n', "")
+    index_html = index_html.replace('  <script type="module" src="free-bg.js"></script>\n', "")
 
     entries_to_sign = [
         ("AndroidManifest.xml", manifest_raw, zipfile.ZIP_DEFLATED),

@@ -194,7 +194,11 @@ async function serializeForFirestore(rec, uid) {
       color: String(v.color || '').slice(0, 80),
       location: String(v.location || '').slice(0, 120),
       qty: Math.max(0, Math.floor(Number(v.qty) || 0)),
-      sizes: Array.isArray(v.sizes) ? v.sizes.map((s) => ({ size: String(s.size).slice(0, 32), qty: Math.max(0, Math.floor(Number(s.qty) || 0)) })) : [],
+      sizes: Array.isArray(v.sizes) ? v.sizes.map((s) => ({
+        size: String(s.size).slice(0, 32),
+        qty: Math.max(0, Math.floor(Number(s.qty) || 0)),
+        location: String(s.location || '').slice(0, 120)
+      })) : [],
       aiSlots: Array.isArray(v.aiSlots) ? v.aiSlots.slice(0, 20) : [],
       photoUrls,
       photoDocIds,
@@ -259,10 +263,13 @@ async function hydrateRemoteProduct(remoteDoc, localRec, uid) {
       }
     }
 
-    // 3. Always preserve any existing local photo slot that could not be fetched while offline
+    // 3. Preserve any existing local real photo slot that could not be fetched while offline
+    //    (skip the low-res 'cover' fallback slot if full-res slots are now present!)
+    const hasRealRemote = Object.keys(photos).length > 0;
     if (lv && lv.photos) {
       for (const [slotId, blob] of Object.entries(lv.photos)) {
-        if (blob && !photos[slotId] && (photoUrls[slotId] || photoDocIds[slotId] || !Object.keys(photos).length)) {
+        if (hasRealRemote && slotId === 'cover') continue;
+        if (blob && !photos[slotId] && (photoUrls[slotId] || photoDocIds[slotId] || !hasRealRemote)) {
           photos[slotId] = blob;
         }
       }
@@ -340,11 +347,25 @@ async function syncTaxonomyToCloud(taxonomy) {
   }
 }
 
+function needsPhotoUpload(p) {
+  const cld = getCloudinaryConfig();
+  for (const v of (p.variants || [])) {
+    for (const [slotId, blob] of Object.entries(v.photos || {})) {
+      if (!blob || slotId === 'cover') continue;
+      const hasUrl = Boolean(v.photoUrls && v.photoUrls[slotId]);
+      const hasDoc = Boolean(v.photoDocIds && v.photoDocIds[slotId]);
+      if (cld ? !hasUrl : (!hasUrl && !hasDoc)) return true;
+    }
+  }
+  return false;
+}
+
 async function pushAllLocalToCloud() {
   if (!currentUser || !db || !window.StockApp) return;
   const localProducts = window.StockApp.getAllProducts();
-  setCloudBadge('busy', 'Syncing…');
+  setCloudBadge('busy', `Syncing ${localProducts.length}…`);
   for (const p of localProducts) {
+    if (needsPhotoUpload(p)) p.ts = Date.now();
     await syncProductToCloud(p);
   }
   await syncTaxonomyToCloud(window.StockApp.getTaxonomy());
@@ -353,10 +374,11 @@ async function pushAllLocalToCloud() {
 
 async function flushPendingSync() {
   if (!currentUser || !db || !window.StockApp) return;
-  const pending = window.StockApp.getAllProducts().filter((p) => p._pendingSync);
+  const pending = window.StockApp.getAllProducts().filter((p) => p._pendingSync || needsPhotoUpload(p));
   if (!pending.length) return;
   setCloudBadge('busy', `Syncing ${pending.length}…`);
   for (const p of pending) {
+    if (needsPhotoUpload(p)) p.ts = Date.now();
     await syncProductToCloud(p);
   }
 }
@@ -382,7 +404,10 @@ async function startListeners(uid) {
       const rdata = change.doc.data();
       remoteSkus.add(sku);
       const local = window.StockApp.getProduct(sku);
-      if (!local || (rdata.ts || 0) > (local.ts || 0) || (!local._pendingSync && (rdata.ts || 0) >= (local.ts || 0))) {
+      // If this device holds real full-res photos that haven't been uploaded to Cloudinary/Firestore yet,
+      // do NOT overwrite them with a thumbnail-only remote doc — push them up instead!
+      const localHasBetterPhotos = local && needsPhotoUpload(local) && !(rdata.variants || []).some((v) => Object.keys(v.photoUrls || {}).length || Object.keys(v.photoDocIds || {}).length);
+      if (!localHasBetterPhotos && (!local || (rdata.ts || 0) > (local.ts || 0) || (!local._pendingSync && (rdata.ts || 0) >= (local.ts || 0)))) {
         const hydrated = await hydrateRemoteProduct(rdata, local, uid);
         hydrated._pendingSync = false;
         await window.StockApp.applyRemotePut(hydrated);
@@ -392,8 +417,9 @@ async function startListeners(uid) {
     if (firstProductsSnap) {
       firstProductsSnap = false;
       const locals = window.StockApp.getAllProducts();
-      const toPush = locals.filter((p) => !remoteSkus.has(p.sku) || p._pendingSync);
+      const toPush = locals.filter((p) => !remoteSkus.has(p.sku) || p._pendingSync || needsPhotoUpload(p));
       for (const p of toPush) {
+        if (needsPhotoUpload(p)) p.ts = Date.now();
         await syncProductToCloud(p);
       }
     }

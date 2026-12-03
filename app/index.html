@@ -22,6 +22,7 @@
   <script src="firebase-config.js" defer></script>
   <script src="app.js" defer></script>
   <script type="module" src="firebase-sync.js"></script>
+  <script type="module" src="free-bg.js"></script>
 </head>
 <body>
   <header class="topbar">
@@ -81,6 +82,7 @@
         </div>
         <div class="cat-chips" id="store-shelf-chips" role="group" aria-label="Store shelves"></div>
         <div class="cat-chips row-chips" id="store-row-chips" role="group" aria-label="Shelf row"></div>
+        <div class="cat-chips row-chips" id="store-spot-chips" role="group" aria-label="Floor position number" hidden></div>
         <p class="mut small-hint" id="blitz-hint" style="margin:2px 0 0">Tap a shelf &amp; row — it stays locked after Save &amp; Next so you don't retype it.</p>
       </div>
 
@@ -271,6 +273,10 @@
         </div>
         <p class="mut small-hint" id="photo-hint">Snap just 1 clear photo — then use AI below to generate the other studio angles, or shoot them manually.</p>
         <div class="photo-grid" id="photo-grid"></div>
+        <div class="free-bg-bar" id="free-bg-bar">
+          <button type="button" class="btn btn-free-bg btn-full" id="btn-free-bg-all">✂️ Free White BG (Clean All Photos · $0)</button>
+          <p class="mut small-hint" id="free-bg-status" style="margin:6px 0 0;text-align:center">100% free &amp; unlimited on-device studio cutout (no API key needed).</p>
+        </div>
         <div class="ai-bar blitz-hide" id="ai-bar">
           <div class="ai-bar-head">
             <span>✨ AI Photo Studio</span>
@@ -375,6 +381,7 @@
       <img id="lightbox-img" alt="Product photo preview">
     </div>
     <div class="lightbox-actions">
+      <button type="button" class="btn btn-free-bg" id="btn-photo-free-bg" title="Remove background &amp; place on pure white (100% free)">✂️ White BG</button>
       <label class="btn">
         📷 Retake
         <input type="file" id="in-retake-cam" accept="image/*" capture="environment" hidden>

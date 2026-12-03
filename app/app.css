@@ -757,10 +757,25 @@ input:focus, select:focus, textarea:focus {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 7px 0;
   border-bottom: 1px solid var(--bd);
 }
 .sz-row:last-of-type { border-bottom: 0; }
+.sz-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.sz-loc-in {
+  min-height: 30px;
+  padding: 3px 8px;
+  font-size: 12px;
+  border-radius: 7px;
+  max-width: 190px;
+}
 .sz-row .sz-ctrl { display: flex; align-items: center; gap: 6px; }
 .sz-row .sz-ctrl button { min-width: 36px; height: 36px; border: 1px solid var(--bd); background: var(--surface); border-radius: 8px; cursor: pointer; font-weight: 600; }
 .sz-row .sz-n { min-width: 28px; text-align: center; font-weight: 700; }
@@ -875,9 +890,18 @@ input:focus, select:focus, textarea:focus {
   border-color: transparent;
   font-weight: 600;
 }
-.btn-ai:disabled, .ai-bar button:disabled {
+.btn-ai:disabled, .ai-bar button:disabled, .btn-free-bg:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+}
+.free-bg-bar {
+  margin-top: 10px;
+}
+.btn-free-bg {
+  background: var(--ok);
+  color: #ffffff;
+  border-color: var(--ok);
+  font-weight: 600;
 }
 
 .save-bar {
@@ -1062,9 +1086,15 @@ dialog::backdrop {
   display: block;
 }
 .lightbox-actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr auto auto;
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+}
+.lightbox-actions > * {
+  flex: 1 1 30%;
+}
+.lightbox-actions .btn-free-bg {
+  flex: 1 1 100%;
 }
 
 .set-sec {

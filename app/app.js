@@ -89,12 +89,12 @@
           cats: parsed.cats && typeof parsed.cats === 'object' ? parsed.cats : {}
         };
       }
-    } catch (e) {}
+    } catch (e) { }
     applyTaxonomy();
   }
 
   function saveTaxonomy(fromRemote = false) {
-    try { localStorage.setItem('stockstudio_taxonomy', JSON.stringify(customTaxonomy)); } catch (e) {}
+    try { localStorage.setItem('stockstudio_taxonomy', JSON.stringify(customTaxonomy)); } catch (e) { }
     applyTaxonomy();
     if (!fromRemote && window.StockCloud && window.StockCloud.syncTaxonomy) {
       window.StockCloud.syncTaxonomy(customTaxonomy);
@@ -183,6 +183,7 @@
     'Center 1', 'Center 2'
   ];
   const STORE_ROWS = ['R1', 'R2', 'R3', 'R4', 'R5', 'Top', 'Floor Front', 'Floor Mid', 'Floor Back'];
+  const FLOOR_SPOTS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15'];
   const DEFAULT_MATERIALS = [
     'Leather', 'Suede', 'Silk', 'Cotton', 'Wool', 'Linen', 'Polyester',
     'Stainless Steel', 'Gold-Plated', 'Silver', 'Beaded', 'Canvas', 'Mesh', 'Rubber', 'Synthetic'
@@ -280,7 +281,11 @@
         color: v.color || '',
         location: v.location != null ? String(v.location) : '',
         qty: v.qty != null ? Number(v.qty) : ((v.sizes && v.sizes.length) ? v.sizes.reduce((a, s) => a + (Number(s.qty) || 0), 0) : 1),
-        sizes: Array.isArray(v.sizes) ? v.sizes.map((s) => ({ size: String(s.size), qty: Math.max(0, Number(s.qty) || 0) })) : [],
+        sizes: Array.isArray(v.sizes) ? v.sizes.map((s) => ({
+          size: String(s.size),
+          qty: Math.max(0, Number(s.qty) || 0),
+          location: s.location != null ? String(s.location) : ''
+        })) : [],
         photos: v.photos && typeof v.photos === 'object' ? { ...v.photos } : {},
         photoUrls: v.photoUrls && typeof v.photoUrls === 'object' ? { ...v.photoUrls } : {},
         photoDocIds: v.photoDocIds && typeof v.photoDocIds === 'object' ? { ...v.photoDocIds } : {},
@@ -345,12 +350,18 @@
   function loadSettings() {
     try {
       const raw = localStorage.getItem('stockstudio_settings');
-      if (raw) settings = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
-    } catch (e) {}
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        settings = { ...DEFAULT_SETTINGS, ...parsed };
+        // Ensure pre-configured Cloudinary defaults are not wiped by older empty saved values
+        if (!settings.cldCloud) settings.cldCloud = DEFAULT_SETTINGS.cldCloud;
+        if (!settings.cldPreset) settings.cldPreset = DEFAULT_SETTINGS.cldPreset;
+      }
+    } catch (e) { }
   }
 
   function saveSettings() {
-    try { localStorage.setItem('stockstudio_settings', JSON.stringify(settings)); } catch (e) {}
+    try { localStorage.setItem('stockstudio_settings', JSON.stringify(settings)); } catch (e) { }
   }
 
   function formatMoney(v) {
@@ -373,7 +384,7 @@
       try {
         if (mode === 'system') localStorage.removeItem('color-scheme');
         else localStorage.setItem('color-scheme', mode);
-      } catch (e) {}
+      } catch (e) { }
     }
     renderThemeButtons();
   }
@@ -404,23 +415,31 @@
   let activeTab = 'capture';
   let invTypeFilter = '';
   let matchTypeFilter = '';
-  let blitzState = { on: false, shelf: '', row: '' };
+  let blitzState = { on: false, shelf: '', row: '', spot: '' };
   let slotUrls = [];
 
   function loadBlitzState() {
     try {
       const raw = localStorage.getItem('stockstudio_blitz');
-      if (raw) blitzState = { on: false, shelf: '', row: '', ...JSON.parse(raw) };
-    } catch (e) {}
+      if (raw) blitzState = { on: false, shelf: '', row: '', spot: '', ...JSON.parse(raw) };
+    } catch (e) { }
   }
 
   function saveBlitzState() {
-    try { localStorage.setItem('stockstudio_blitz', JSON.stringify(blitzState)); } catch (e) {}
+    try { localStorage.setItem('stockstudio_blitz', JSON.stringify(blitzState)); } catch (e) { }
+  }
+
+  function isFloorRow(r) {
+    return String(r || '').startsWith('Floor');
   }
 
   function activeShelfLabel() {
     if (!blitzState.shelf) return '';
-    return blitzState.row ? `${blitzState.shelf} · ${blitzState.row}` : blitzState.shelf;
+    if (!blitzState.row) return blitzState.shelf;
+    if (isFloorRow(blitzState.row) && blitzState.spot) {
+      return `${blitzState.shelf} · ${blitzState.row} #${blitzState.spot}`;
+    }
+    return `${blitzState.shelf} · ${blitzState.row}`;
   }
 
   function countItemsAtLocation(locLabel) {
@@ -429,7 +448,10 @@
     let count = 0;
     for (const p of mem.values()) {
       const pLoc = String(p.location || '').trim().toLowerCase();
-      const vMatch = (p.variants || []).some((v) => String(v.location || p.location || '').trim().toLowerCase() === target);
+      const vMatch = (p.variants || []).some((v) => {
+        if (String(v.location || p.location || '').trim().toLowerCase() === target) return true;
+        return (v.sizes || []).some((s) => String(s.location || '').trim().toLowerCase() === target);
+      });
       if (pLoc === target || vMatch) count++;
     }
     return count;
@@ -492,7 +514,7 @@
   async function dbSaveLocalOnly(record) {
     mem.set(record.sku, record);
     if (idb) {
-      try { await idbTx('readwrite', (s) => s.put(record)); } catch (e) {}
+      try { await idbTx('readwrite', (s) => s.put(record)); } catch (e) { }
     }
   }
 
@@ -557,11 +579,11 @@
     region.appendChild(el);
 
     if (hasPopover) {
-      try { el.showPopover(); } catch (e) {}
+      try { el.showPopover(); } catch (e) { }
     }
 
     if (typeof document.ariaNotify === 'function') {
-      try { document.ariaNotify(text); } catch (e) {}
+      try { document.ariaNotify(text); } catch (e) { }
     } else {
       const sr = $('#sr-announce');
       sr.textContent = '';
@@ -584,7 +606,7 @@
   function dismissToast(el) {
     if (!el || !el.isConnected) return;
     if (hasPopover) {
-      try { el.hidePopover(); } catch (e) {}
+      try { el.hidePopover(); } catch (e) { }
     }
     el.remove();
   }
@@ -644,7 +666,7 @@
         const res = await new BarcodeDetector().detect(bm);
         if (bm.close) bm.close();
         if (res && res[0] && res[0].rawValue) return res[0].rawValue.trim();
-      } catch (e) {}
+      } catch (e) { }
     }
     // 2. Offline ZXing fallback (bundled locally in APK + PWA)
     if (window.ZXing) {
@@ -765,6 +787,19 @@
       STORE_ROWS.map((r) =>
         `<button type="button" class="chip ${blitzState.row === r ? 'on' : ''}" data-brow="${esc(r)}">${esc(r)}</button>`
       ).join('');
+
+    const spotBar = $('#store-spot-chips');
+    if (blitzState.shelf && isFloorRow(blitzState.row)) {
+      spotBar.hidden = false;
+      spotBar.innerHTML = `<button type="button" class="chip ${!blitzState.spot ? 'on' : ''}" data-bspot="">All #</button>` +
+        FLOOR_SPOTS.map((n) => {
+          const fullLoc = `${blitzState.shelf} · ${blitzState.row} #${n}`;
+          const cnt = countItemsAtLocation(fullLoc);
+          return `<button type="button" class="chip ${blitzState.spot === n ? 'on' : ''}" data-bspot="${n}">#${n}${cnt ? ' ✓' : ''}</button>`;
+        }).join('');
+    } else {
+      spotBar.hidden = true;
+    }
   }
 
   function renderMatchGrid() {
@@ -875,7 +910,8 @@
     $('#dl-brands').innerHTML = uniq(P.map((p) => p.brand)).map((b) => `<option value="${esc(b)}">`).join('');
     $('#dl-locs').innerHTML = uniq([
       ...P.map((p) => p.location),
-      ...P.flatMap((p) => (p.variants || []).map((vr) => vr.location))
+      ...P.flatMap((p) => (p.variants || []).map((vr) => vr.location)),
+      ...P.flatMap((p) => (p.variants || []).flatMap((vr) => (vr.sizes || []).map((s) => s.location)))
     ]).map((l) => `<option value="${esc(l)}">`).join('');
     $('#dl-materials').innerHTML = uniq([...DEFAULT_MATERIALS, ...P.map((p) => p.material)]).map((m) => `<option value="${esc(m)}">`).join('');
 
@@ -930,7 +966,11 @@
       `<button type="button" class="chip ${cur.preset === pid ? 'on' : ''}" data-preset="${pid}">${esc(SIZE_PRESETS[pid].label)}</button>`
     ).join('');
 
-    const qtyMap = new Map(v.sizes.map((s) => [s.size.toLowerCase(), s.qty]));
+    const qtyMap = new Map();
+    for (const s of v.sizes) {
+      const k = s.size.toLowerCase();
+      qtyMap.set(k, (qtyMap.get(k) || 0) + (Number(s.qty) || 0));
+    }
     $('#size-grid').innerHTML = SIZE_PRESETS[cur.preset].sizes.map((sz) => {
       const q = qtyMap.get(sz.toLowerCase()) || 0;
       return `<button type="button" class="sz-pill ${q > 0 ? 'has' : ''}" data-qsize="${esc(sz)}">
@@ -939,10 +979,14 @@
     }).join('');
 
     const total = v.sizes.reduce((a, s) => a + s.qty, 0);
+    const defaultLocHint = (v.location || cur.location || '').trim();
     $('#selected-sizes').innerHTML = v.sizes.length
       ? v.sizes.map((s, i) => `
           <div class="sz-row">
-            <span>Size <strong>${esc(s.size)}</strong></span>
+            <div class="sz-info">
+              <span>Size <strong>${esc(s.size)}</strong></span>
+              <input class="sz-loc-in" list="dl-locs" data-sloc="${i}" value="${esc(s.location || '')}" placeholder="${esc(defaultLocHint ? '📍 ' + defaultLocHint : '📍 Size shelf / row (optional)')}" aria-label="Shelf for size ${esc(s.size)}">
+            </div>
             <span class="sz-ctrl">
               <button type="button" data-sd="${i}" data-step="-1" aria-label="Decrease">−</button>
               <span class="sz-n">${s.qty}</span>
@@ -990,6 +1034,103 @@
 
     $('#photo-grid').innerHTML = cards.join('');
     updateAiBarState();
+    updateFreeBgBarState();
+  }
+
+  /* ==================== FREE ON-DEVICE WHITE-BG STUDIO CLEANER ==================== */
+  let freeBgBusy = false;
+
+  function updateFreeBgBarState(customMsg = null) {
+    const btn = $('#btn-free-bg-all');
+    const st = $('#free-bg-status');
+    const photoKeys = Object.keys(V().photos || {}).filter((k) => V().photos[k]);
+    btn.disabled = freeBgBusy || aiBusy || !photoKeys.length;
+    btn.textContent = photoKeys.length
+      ? `✂️ Free White BG (${photoKeys.length} Photo${photoKeys.length === 1 ? '' : 's'} · $0)`
+      : '✂️ Free White BG (Snap a photo first)';
+    if (customMsg) {
+      st.textContent = customMsg;
+    } else if (!photoKeys.length) {
+      st.textContent = '100% free & unlimited on-device studio cutout (no API key needed).';
+    } else {
+      st.textContent = 'Strips shelf/hand background & centers on pure white studio canvas ($0).';
+    }
+  }
+
+  async function cleanSingleSlotFreeBg(slotId, reopenLightbox = false) {
+    if (freeBgBusy || aiBusy) return;
+    if (!window.StockFreeBg) {
+      return showToast('Free on-device White BG needs the hosted PWA (https://stock-studio-monarch.web.app) or local_studio_cleaner.py on PC.', 5000);
+    }
+    const v = V();
+    const blob = v.photos[slotId];
+    if (!blob) return;
+
+    freeBgBusy = true;
+    const lbl = slotLabel(cur.type, slotId);
+    updateFreeBgBarState(`Cleaning ${lbl}…`);
+    const lbBtn = $('#btn-photo-free-bg');
+    if (lbBtn) { lbBtn.disabled = true; lbBtn.textContent = '✂️ Cleaning…'; }
+
+    try {
+      const cleaned = await window.StockFreeBg.cleanPhoto(blob, {
+        style: settings.aiStyle || 'white',
+        onProgress: (msg) => {
+          updateFreeBgBarState(`${lbl}: ${msg}`);
+          if (lbBtn) lbBtn.textContent = `✂️ ${msg.slice(0, 28)}`;
+        }
+      });
+      v.photos[slotId] = cleaned;
+      if (v.photoUrls) delete v.photoUrls[slotId];
+      if (v.photoDocIds) delete v.photoDocIds[slotId];
+      v.thumbDataUrl = '';
+      renderCapture();
+      markDirty();
+      if (reopenLightbox) openLightbox(slotId);
+      showToast(`✂️ Cleaned "${lbl}" onto white studio background!`);
+    } catch (err) {
+      showToast((err && err.message) || 'Could not remove background.', 6000);
+    } finally {
+      freeBgBusy = false;
+      if (lbBtn) { lbBtn.disabled = false; lbBtn.textContent = '✂️ White BG'; }
+      updateFreeBgBarState();
+    }
+  }
+
+  async function cleanAllSlotsFreeBg() {
+    if (freeBgBusy || aiBusy) return;
+    if (!window.StockFreeBg) {
+      return showToast('Free on-device White BG needs the hosted PWA (https://stock-studio-monarch.web.app) or local_studio_cleaner.py on PC.', 5000);
+    }
+    const v = V();
+    const keys = Object.keys(v.photos || {}).filter((k) => v.photos[k]);
+    if (!keys.length) return showToast('Snap at least 1 photo first.');
+
+    freeBgBusy = true;
+    let done = 0;
+    try {
+      for (let i = 0; i < keys.length; i++) {
+        const slotId = keys[i];
+        const lbl = slotLabel(cur.type, slotId);
+        const cleaned = await window.StockFreeBg.cleanPhoto(v.photos[slotId], {
+          style: settings.aiStyle || 'white',
+          onProgress: (msg) => updateFreeBgBarState(`[${i + 1}/${keys.length} ${lbl}] ${msg}`)
+        });
+        v.photos[slotId] = cleaned;
+        if (v.photoUrls) delete v.photoUrls[slotId];
+        if (v.photoDocIds) delete v.photoDocIds[slotId];
+        v.thumbDataUrl = '';
+        done++;
+        renderCapture();
+        markDirty();
+      }
+      showToast(`✂️ Cleaned ${done} photo${done === 1 ? '' : 's'} onto white studio background!`);
+    } catch (err) {
+      showToast((err && err.message) || 'Background cleanup failed.', 6000);
+    } finally {
+      freeBgBusy = false;
+      updateFreeBgBarState();
+    }
   }
 
   /* ==================== GEMINI AI PHOTO STUDIO ==================== */
@@ -1317,6 +1458,7 @@
     const shelfSel = $('#inv-shelf-filter');
     const keepShelf = shelfSel.value;
     const shelvesOf = (p) => uniq([
+      ...(p.variants || []).flatMap((vr) => (vr.sizes || []).map((s) => (s.location || '').trim())),
       ...(p.variants || []).map((vr) => (vr.location || p.location || '').trim()),
       (p.location || '').trim()
     ]);
@@ -1355,7 +1497,8 @@
         p.sku, p.name, p.category, p.brand, p.location, p.barcode, p.material, p.gender, p.notes,
         typeOf(p.type).label,
         ...p.variants.map((v) => v.color),
-        ...p.variants.map((v) => v.location || '')
+        ...p.variants.map((v) => v.location || ''),
+        ...p.variants.flatMap((v) => (v.sizes || []).map((s) => s.location || ''))
       ].join(' ').toLowerCase();
       return hay.includes(q);
     });
@@ -1572,11 +1715,12 @@
             v.color, 'One Size', 'One Size', variantUnits(v, 'onesize'), t.units, photoPaths
           ]);
         } else {
-          const sizes = v.sizes.length ? v.sizes : [{ size: '', qty: 0 }];
+          const sizes = v.sizes.length ? v.sizes : [{ size: '', qty: 0, location: '' }];
           for (const s of sizes) {
+            const sLoc = (s.location || vLoc || '').trim();
             rows.push([
               p.sku, p.name, t.label, p.category, p.brand, p.gender, p.material, p.condition,
-              p.costPrice, p.price, margin, vLoc, p.barcode, p.notes,
+              p.costPrice, p.price, margin, sLoc, p.barcode, p.notes,
               v.color, 'Sized', s.size, s.qty, t.units, photoPaths
             ]);
           }
@@ -1646,13 +1790,28 @@
         p.costPrice, p.location, p.barcode, p.brand, p.material, p.gender, p.condition
       ]);
 
-      // Child variation rows
+      // Child variation rows (aggregate same Colour+Size across multiple shelves so WooCommerce SKUs stay unique)
       for (const v of p.variants) {
         const vColor = v.color.trim() || 'Default';
         const vImgs = slotOrderFor(p, v).filter((s) => v.photos[s]).map((s) => imgRef(p, v, s)).join(', ');
-        const entries = hasSizes
-          ? (v.sizes.length ? v.sizes : [{ size: 'One Size', qty: 0 }])
-          : [{ size: '', qty: variantUnits(v, 'onesize') }];
+        let entries;
+        if (hasSizes) {
+          const grouped = new Map();
+          for (const s of (v.sizes.length ? v.sizes : [{ size: 'One Size', qty: 0, location: '' }])) {
+            const k = s.size.toLowerCase();
+            const loc = (s.location || v.location || p.location || '').trim();
+            if (!grouped.has(k)) {
+              grouped.set(k, { size: s.size, qty: Number(s.qty) || 0, locs: loc ? [loc] : [] });
+            } else {
+              const g = grouped.get(k);
+              g.qty += Number(s.qty) || 0;
+              if (loc && !g.locs.some((x) => x.toLowerCase() === loc.toLowerCase())) g.locs.push(loc);
+            }
+          }
+          entries = [...grouped.values()].map((g) => ({ size: g.size, qty: g.qty, loc: g.locs.join(' | ') }));
+        } else {
+          entries = [{ size: '', qty: variantUnits(v, 'onesize'), loc: (v.location || p.location || '').trim() }];
+        }
 
         for (const e of entries) {
           const parts = [p.sku, useColorAttr ? cleanCode(vColor) : '', e.size ? cleanCode(e.size) : ''].filter(Boolean);
@@ -1664,7 +1823,7 @@
             '', vImgs, p.sku,
             useColorAttr ? 'Colour' : '', useColorAttr ? vColor : '', '', useColorAttr ? 1 : '',
             hasSizes ? 'Size' : '', hasSizes ? e.size : '', '', hasSizes ? 1 : '',
-            p.costPrice, (v.location || p.location || '').trim(), '', '', '', '', ''
+            p.costPrice, e.loc, '', '', '', '', ''
           ]);
         }
       }
@@ -1950,11 +2109,9 @@
       if (!cur.orig) {
         cur.location = loc;
         $('#f-location').value = loc;
-      } else if (loc) {
-        // When editing an existing product, suggest setting active variant's shelf without wiping main shelf
-        V().location = loc;
-        $('#f-var-location').value = loc;
       }
+      // Note: When editing an existing product, we intentionally do NOT overwrite cur.location or V().location,
+      // so tapping a quick-size button automatically tags THAT new size with the new active shelf/row!
       renderCapture();
       markDirty();
     };
@@ -1964,7 +2121,7 @@
       if (!btn) return;
       const picked = btn.dataset.bshelf;
       blitzState.shelf = blitzState.shelf === picked ? '' : picked;
-      if (!blitzState.shelf) blitzState.row = '';
+      if (!blitzState.shelf) { blitzState.row = ''; blitzState.spot = ''; }
       saveBlitzState();
       applyActiveLocToDraft();
     });
@@ -1973,6 +2130,15 @@
       const btn = e.target.closest('[data-brow]');
       if (!btn) return;
       blitzState.row = btn.dataset.brow;
+      if (!isFloorRow(blitzState.row)) blitzState.spot = '';
+      saveBlitzState();
+      applyActiveLocToDraft();
+    });
+
+    $('#store-spot-chips').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-bspot]');
+      if (!btn) return;
+      blitzState.spot = btn.dataset.bspot;
       saveBlitzState();
       applyActiveLocToDraft();
     });
@@ -2400,14 +2566,24 @@
       renderCapture();
     });
 
+    const addSizeEntry = (sz, q = 1) => {
+      const baseLoc = (V().location || cur.location || '').trim();
+      const activeLoc = activeShelfLabel();
+      // If active sticky shelf differs from product/variant base shelf, tag this size with activeLoc!
+      const sizeLoc = (activeLoc && activeLoc.toLowerCase() !== baseLoc.toLowerCase()) ? activeLoc : '';
+      const found = V().sizes.find((s) =>
+        s.size.toLowerCase() === sz.toLowerCase() &&
+        (s.location || '').trim().toLowerCase() === sizeLoc.toLowerCase()
+      );
+      if (found) found.qty += q;
+      else V().sizes.push({ size: sz, qty: q, location: sizeLoc });
+      sortSizes(V().sizes);
+    };
+
     $('#size-grid').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-qsize]');
       if (!btn) return;
-      const sz = btn.dataset.qsize;
-      const found = V().sizes.find((s) => s.size.toLowerCase() === sz.toLowerCase());
-      if (found) found.qty += 1;
-      else V().sizes.push({ size: sz, qty: 1 });
-      sortSizes(V().sizes);
+      addSizeEntry(btn.dataset.qsize, 1);
       renderCapture();
       markDirty();
     });
@@ -2423,10 +2599,7 @@
       const sz = $('#f-custom-size').value.trim();
       const q = Math.max(1, parseInt($('#f-custom-qty').value, 10) || 1);
       if (!sz) return showToast('Enter a size first.');
-      const found = V().sizes.find((s) => s.size.toLowerCase() === sz.toLowerCase());
-      if (found) found.qty += q;
-      else V().sizes.push({ size: sz, qty: q });
-      sortSizes(V().sizes);
+      addSizeEntry(sz, q);
       $('#f-custom-size').value = '';
       $('#f-custom-qty').value = '1';
       renderCapture();
@@ -2436,6 +2609,16 @@
     $('#btn-add-size').addEventListener('click', addCustomSize);
     ['#f-custom-size', '#f-custom-qty'].forEach((s) => {
       $(s).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addCustomSize(); } });
+    });
+
+    $('#selected-sizes').addEventListener('input', (e) => {
+      const inp = e.target.closest('[data-sloc]');
+      if (!inp) return;
+      const idx = Number(inp.dataset.sloc);
+      if (V().sizes[idx]) {
+        V().sizes[idx].location = inp.value;
+        markDirty();
+      }
     });
 
     $('#selected-sizes').addEventListener('click', (e) => {
@@ -2510,13 +2693,18 @@
           const emptyBase = baseSlots.find((id) => !v.photos[id]);
           await assignPhotoToSlot(emptyBase || '__extra__', f);
           added++;
-        } catch (err) {}
+        } catch (err) { }
       }
       if (added) showToast(`Added ${added} photo${added === 1 ? '' : 's'} from gallery.`);
     });
 
     // Lightbox actions
     $('#btn-photo-close').addEventListener('click', closeLightbox);
+    $('#btn-photo-free-bg').addEventListener('click', () => {
+      if (!lightboxState) return;
+      cleanSingleSlotFreeBg(lightboxState.slotId, true);
+    });
+    $('#btn-free-bg-all').addEventListener('click', cleanAllSlotsFreeBg);
     $('#btn-photo-del').addEventListener('click', () => {
       if (!lightboxState) return;
       const k = lightboxState.slotId;
@@ -2673,7 +2861,7 @@
           color: v.color.trim(),
           location: (v.location || '').trim(),
           qty: cur.sizeMode === 'onesize' ? Math.max(0, Math.floor(Number(v.qty) || 0)) : v.sizes.reduce((a, s) => a + s.qty, 0),
-          sizes: cur.sizeMode === 'sized' ? v.sizes.map((s) => ({ ...s })) : [],
+          sizes: cur.sizeMode === 'sized' ? v.sizes.map((s) => ({ size: s.size, qty: s.qty, location: (s.location || '').trim() })) : [],
           photos: { ...v.photos },
           photoUrls: v.photoUrls ? { ...v.photoUrls } : {},
           photoDocIds: v.photoDocIds ? { ...v.photoDocIds } : {},
@@ -2848,14 +3036,14 @@
 
     // Register PWA service worker only when served over http(s) outside the Android APK WebView
     if ('serviceWorker' in navigator && !window.AndroidBridge && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      navigator.serviceWorker.register('./sw.js').catch(() => { });
     }
 
     idb = await openDB();
     if (!idb) {
       showToast('Local storage unavailable here. Export a ZIP before closing.', 5000);
     } else {
-      try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
+      try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) { }
       try {
         const all = (await idbTx('readonly', (s) => s.getAll())) || [];
         for (const row of all) {
