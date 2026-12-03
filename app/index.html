@@ -14,11 +14,14 @@
   </script>
   <meta name="theme-color" content="#1e40af">
   <title>Stock Studio — Inventory Capture</title>
+  <link rel="icon" href="icon-192.png" type="image/png">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="app.css">
   <script src="jszip.min.js" defer></script>
   <script src="zxing.min.js" defer></script>
+  <script src="firebase-config.js" defer></script>
   <script src="app.js" defer></script>
+  <script type="module" src="firebase-sync.js"></script>
 </head>
 <body>
   <header class="topbar">
@@ -36,6 +39,10 @@
         </div>
       </div>
       <div class="topbar-actions">
+        <button type="button" class="cloud-pill" id="btn-cloud" aria-label="Cloud Sync and Account" title="Firebase Cloud Sync">
+          <span class="cloud-dot" id="cloud-dot" aria-hidden="true"></span>
+          <span id="cloud-lbl">Cloud</span>
+        </button>
         <button type="button" class="icon-btn" id="btn-export-quick" aria-label="Export &amp; Backup" title="Export &amp; Backup">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         </button>
@@ -60,6 +67,23 @@
         </div>
       </div>
 
+      <!-- Sticky Store Shelf + Row Bar & Fast Blitz Toggle -->
+      <div class="card blitz-card" id="blitz-card">
+        <div class="sec-head" style="margin-bottom:8px">
+          <div class="blitz-title-wrap">
+            <h2>📍 Active Shelf &amp; Row</h2>
+            <span class="tag tag-stock" id="active-loc-badge" hidden></span>
+          </div>
+          <div class="blitz-head-btns">
+            <button type="button" class="btn-sm" id="btn-match-photo" title="Visually check if you already snapped this item">🖼️ Match</button>
+            <button type="button" class="btn-sm blitz-toggle" id="btn-blitz-toggle" aria-pressed="false">⚡ Blitz</button>
+          </div>
+        </div>
+        <div class="cat-chips" id="store-shelf-chips" role="group" aria-label="Store shelves"></div>
+        <div class="cat-chips row-chips" id="store-row-chips" role="group" aria-label="Shelf row"></div>
+        <p class="mut small-hint" id="blitz-hint" style="margin:2px 0 0">Tap a shelf &amp; row — it stays locked after Save &amp; Next so you don't retype it.</p>
+      </div>
+
       <!-- Product Type Selector -->
       <div class="card">
         <div class="sec-head">
@@ -70,14 +94,14 @@
       </div>
 
       <!-- Core Details -->
-      <div class="card">
+      <div class="card" id="card-details">
         <h2>2. Product Details</h2>
         <div class="field">
-          <label for="f-name">Product name <span class="req">*</span></label>
+          <label for="f-name" id="lbl-name">Product name <span class="req">*</span></label>
           <input id="f-name" placeholder="e.g. Air Max 90, Silk Jacquard Tie, Braided Leather Belt" autocomplete="off" enterkeyhint="next">
         </div>
 
-        <div class="field">
+        <div class="field blitz-hide">
           <div class="lbl-row">
             <label for="f-category">Category</label>
             <button type="button" class="btn-link-ac" id="btn-add-cat">＋ Add category</button>
@@ -94,14 +118,14 @@
             <label for="f-price">Selling price</label>
             <input id="f-price" placeholder="0.00" inputmode="decimal" autocomplete="off">
           </div>
-          <div class="field">
+          <div class="field blitz-hide">
             <label for="f-cost">Cost price</label>
             <input id="f-cost" placeholder="0.00" inputmode="decimal" autocomplete="off">
           </div>
         </div>
-        <div class="margin-pill" id="margin-pill" hidden></div>
+        <div class="margin-pill blitz-hide" id="margin-pill" hidden></div>
 
-        <div class="grid-2">
+        <div class="grid-2 blitz-hide">
           <div class="field">
             <label for="f-sku">SKU (enter existing or auto from name)</label>
             <div class="input-group">
@@ -111,7 +135,7 @@
           </div>
           <div class="field">
             <label for="f-location">Shelf / location</label>
-            <input id="f-location" list="dl-locs" placeholder="e.g. Rack A2, Drawer 3" autocomplete="off">
+            <input id="f-location" list="dl-locs" placeholder="e.g. Left 1 · R3" autocomplete="off">
           </div>
         </div>
         <div class="dup-warn" id="sku-dup-warn" hidden role="status" style="margin-top:-4px;margin-bottom:10px">
@@ -119,7 +143,7 @@
           <button type="button" class="btn-sm" id="btn-open-dup">Open existing</button>
         </div>
 
-        <div class="field">
+        <div class="field blitz-hide">
           <label for="f-barcode">Barcode / UPC / EAN</label>
           <div class="row-inline">
             <input id="f-barcode" placeholder="Optional barcode" autocomplete="off">
@@ -130,7 +154,7 @@
           </div>
         </div>
 
-        <details class="more-details" id="more-details">
+        <details class="more-details blitz-hide" id="more-details">
           <summary>More details (Gender, Material, Condition, Notes)</summary>
           <div class="more-body">
             <div class="field">
@@ -176,6 +200,10 @@
         <div class="row-inline">
           <input id="f-color" placeholder="Colour or style, e.g. Black, Navy Striped, Gold" autocomplete="off">
           <button type="button" class="btn" id="btn-add-var">＋ Variant</button>
+        </div>
+        <div class="field" style="margin-top:8px">
+          <label for="f-var-location">Variant shelf / location (optional — overrides default shelf)</label>
+          <input id="f-var-location" list="dl-locs" placeholder="Same as product shelf, or e.g. Rack B4" autocomplete="off">
         </div>
       </div>
 
@@ -233,7 +261,7 @@
       </div>
 
       <!-- Photos -->
-      <div class="card">
+      <div class="card" id="card-photos">
         <div class="sec-head">
           <h2>5. Photos <span class="sub-tag" id="lbl-photo-for"></span></h2>
           <label class="btn-sm" id="lbl-gallery-extra">
@@ -243,7 +271,7 @@
         </div>
         <p class="mut small-hint" id="photo-hint">Snap just 1 clear photo — then use AI below to generate the other studio angles, or shoot them manually.</p>
         <div class="photo-grid" id="photo-grid"></div>
-        <div class="ai-bar" id="ai-bar">
+        <div class="ai-bar blitz-hide" id="ai-bar">
           <div class="ai-bar-head">
             <span>✨ AI Photo Studio</span>
             <span class="mut" id="ai-status">Snap 1 photo to enable</span>
@@ -276,10 +304,12 @@
           </label>
         </div>
         <div class="chips filter-chips" id="inv-type-filters"></div>
-        <div class="grid-2" style="margin-top:8px">
+        <div class="grid-3" style="margin-top:8px">
           <select id="inv-cat-filter" aria-label="Filter by category"><option value="">All categories</option></select>
+          <select id="inv-shelf-filter" aria-label="Filter by shelf or location"><option value="">All shelves</option></select>
           <select id="inv-sort" aria-label="Sort inventory">
-            <option value="newest">Newest first</option>
+            <option value="newest">Last modified (newest)</option>
+            <option value="oldest">First modified (oldest)</option>
             <option value="name">Name A–Z</option>
             <option value="stock-desc">Highest stock</option>
             <option value="stock-asc">Lowest stock</option>
@@ -409,7 +439,22 @@
       <div class="field">
         <label for="set-woo-base">WooCommerce photo base URL (optional)</label>
         <input id="set-woo-base" placeholder="https://yourstore.com/wp-content/uploads/2026/12/" autocomplete="off">
-        <p class="mut small-hint">If set, WooCommerce CSV puts full image URLs ready for import. Otherwise it lists filenames.</p>
+        <p class="mut small-hint">If set, WooCommerce CSV puts full image URLs ready for import. Otherwise it uses Cloudinary URLs (if set) or filenames.</p>
+      </div>
+    </div>
+
+    <div class="set-sec">
+      <h3>☁️ Free Photo Cloud (Optional Cloudinary)</h3>
+      <p class="mut small-hint">Full photos already sync free inside Firebase Firestore (~5,000 photos). Add a free <a href="https://cloudinary.com" target="_blank" rel="noopener">Cloudinary</a> account (25 GB free, no card) below if you also want automatic public HTTPS image URLs for WooCommerce CSV.</p>
+      <div class="grid-2">
+        <div class="field">
+          <label for="set-cld-cloud">Cloud name</label>
+          <input id="set-cld-cloud" placeholder="e.g. dxyz1234" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="set-cld-preset">Unsigned upload preset</label>
+          <input id="set-cld-preset" placeholder="e.g. stock_studio" autocomplete="off">
+        </div>
       </div>
     </div>
 
@@ -535,6 +580,69 @@
         <button type="submit" class="btn btn-primary">Save Category</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Visual Photo Match Dialog (Already Snapped on Another Shelf?) -->
+  <dialog id="dlg-match" class="modal modal-sheet" closedby="any" aria-labelledby="dlg-match-title">
+    <div class="modal-head">
+      <h1 id="dlg-match-title" class="modal-title">Already Snapped? Match Photo</h1>
+      <button type="button" class="icon-btn" id="btn-match-close" aria-label="Close">✕</button>
+    </div>
+    <p class="mut small-hint">Found an item on another shelf/row? Tap its photo below to open it and add the extra sizes or variant shelf — no duplicates!</p>
+    <input id="match-search" type="search" placeholder="Filter by name, shelf, colour, SKU…" style="margin-bottom:8px">
+    <div class="chips" id="match-type-chips"></div>
+    <div class="match-grid" id="match-grid"></div>
+  </dialog>
+
+  <!-- Firebase Cloud Sync & Account Dialog -->
+  <dialog id="dlg-cloud" class="modal modal-sheet" closedby="any" aria-labelledby="dlg-cloud-title">
+    <div class="modal-head">
+      <h1 id="dlg-cloud-title" class="modal-title">Firebase Cloud Sync</h1>
+      <button type="button" class="icon-btn" id="btn-cloud-close" aria-label="Close">✕</button>
+    </div>
+
+    <div id="cloud-offline-note" class="dup-warn" hidden style="margin-top:0;margin-bottom:10px">
+      <span>Cloud sync is available when using the hosted web app / PWA online.</span>
+    </div>
+
+    <!-- Signed Out Panel -->
+    <div id="cloud-signed-out">
+      <p class="mut small-hint">Sign in to sync your inventory, SKUs, categories, and photos in real time across your phone(s) and PC. Existing items on this device will automatically sync up.</p>
+      <button type="button" class="btn btn-primary btn-full" id="btn-google-signin">Continue with Google</button>
+
+      <div class="divider-label" style="text-align:center;margin:12px 0 8px">or sign in with email &amp; password</div>
+      <form id="form-email-auth">
+        <div class="field">
+          <label for="auth-email">Email</label>
+          <input id="auth-email" type="email" autocomplete="email" placeholder="you@example.com" required>
+        </div>
+        <div class="field">
+          <label for="auth-pass">Password</label>
+          <input id="auth-pass" type="password" autocomplete="current-password" placeholder="At least 6 characters" minlength="6" required>
+        </div>
+        <div class="grid-2" style="margin-top:10px;margin-bottom:0">
+          <button type="submit" class="btn btn-primary" id="btn-email-login" data-auth-mode="signin">Sign In</button>
+          <button type="button" class="btn" id="btn-email-signup">Create Account</button>
+        </div>
+      </form>
+      <p class="mut small-hint" id="auth-error" style="color:var(--danger);margin-top:8px" hidden></p>
+    </div>
+
+    <!-- Signed In Panel -->
+    <div id="cloud-signed-in" hidden>
+      <div class="custom-row" style="margin-bottom:10px">
+        <div>
+          <strong id="cloud-user-name">Signed in</strong>
+          <div class="mut" id="cloud-user-email"></div>
+        </div>
+        <span class="tag tag-stock" id="cloud-state-tag">Synced</span>
+      </div>
+      <p class="mut small-hint" id="cloud-storage-note"></p>
+      <div class="grid-2" style="margin-top:10px;margin-bottom:0">
+        <button type="button" class="btn btn-primary" id="btn-sync-now">↻ Sync Now</button>
+        <button type="button" class="btn btn-danger" id="btn-sign-out">Sign Out</button>
+      </div>
+    </div>
   </dialog>
 
   <!-- Toast Region (Popover API + live region fallback) -->

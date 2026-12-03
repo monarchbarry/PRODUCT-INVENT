@@ -93,9 +93,12 @@
     applyTaxonomy();
   }
 
-  function saveTaxonomy() {
+  function saveTaxonomy(fromRemote = false) {
     try { localStorage.setItem('stockstudio_taxonomy', JSON.stringify(customTaxonomy)); } catch (e) {}
     applyTaxonomy();
+    if (!fromRemote && window.StockCloud && window.StockCloud.syncTaxonomy) {
+      window.StockCloud.syncTaxonomy(customTaxonomy);
+    }
   }
 
   function applyTaxonomy() {
@@ -173,6 +176,13 @@
   };
 
   const GENDERS = ['Unisex', 'Men', 'Women', 'Kids'];
+  const STORE_SHELVES = [
+    'Entrance 1', 'Entrance 2',
+    'Left 1', 'Mini L1-L2', 'Left 2',
+    'Right 1', 'Mini R1-R2', 'Right 2', 'Mini R2-Ent',
+    'Center 1', 'Center 2'
+  ];
+  const STORE_ROWS = ['R1', 'R2', 'R3', 'R4', 'R5', 'Top', 'Floor Front', 'Floor Mid', 'Floor Back'];
   const DEFAULT_MATERIALS = [
     'Leather', 'Suede', 'Silk', 'Cotton', 'Wool', 'Linen', 'Polyester',
     'Stainless Steel', 'Gold-Plated', 'Silver', 'Beaded', 'Canvas', 'Mesh', 'Rubber', 'Synthetic'
@@ -189,8 +199,8 @@
   const stamp = () => new Date().toISOString().slice(0, 10);
   const typeOf = (id) => TYPES[id] || TYPES.accessories;
 
-  function mkVariant(color = '') {
-    return { color, qty: 1, sizes: [], photos: {}, aiSlots: [] };
+  function mkVariant(color = '', location = '') {
+    return { color, location, qty: 1, sizes: [], photos: {}, aiSlots: [] };
   }
 
   function blankDraft(typeId = 'shoes') {
@@ -264,13 +274,17 @@
     for (const k of TEXT_FIELDS) p[k] = p[k] != null ? String(p[k]) : '';
     p.gender = p.gender || '';
     if (!Array.isArray(p.variants) || !p.variants.length) {
-      p.variants = [{ color: '', qty: 1, sizes: p.sizes || [], photos: p.photos || {}, aiSlots: [] }];
+      p.variants = [{ color: '', location: '', qty: 1, sizes: p.sizes || [], photos: p.photos || {}, aiSlots: [] }];
     } else {
       p.variants = p.variants.map((v) => ({
         color: v.color || '',
+        location: v.location != null ? String(v.location) : '',
         qty: v.qty != null ? Number(v.qty) : ((v.sizes && v.sizes.length) ? v.sizes.reduce((a, s) => a + (Number(s.qty) || 0), 0) : 1),
         sizes: Array.isArray(v.sizes) ? v.sizes.map((s) => ({ size: String(s.size), qty: Math.max(0, Number(s.qty) || 0) })) : [],
         photos: v.photos && typeof v.photos === 'object' ? { ...v.photos } : {},
+        photoUrls: v.photoUrls && typeof v.photoUrls === 'object' ? { ...v.photoUrls } : {},
+        photoDocIds: v.photoDocIds && typeof v.photoDocIds === 'object' ? { ...v.photoDocIds } : {},
+        thumbDataUrl: v.thumbDataUrl || '',
         aiSlots: Array.isArray(v.aiSlots) ? [...v.aiSlots] : []
       }));
     }
@@ -322,7 +336,9 @@
     wooBaseUrl: '',
     aiKey: '',
     aiModel: 'gemini-nano-banana-2.1',
-    aiStyle: 'white'
+    aiStyle: 'white',
+    cldCloud: 'qgzcnhlv',
+    cldPreset: 'stock_studio'
   };
   let settings = { ...DEFAULT_SETTINGS };
 
@@ -381,11 +397,43 @@
 
   /* ==================== STATE & STORAGE (INDEXEDDB) ==================== */
   let idb = null;
+  let resolveReady;
+  const appReady = new Promise((r) => { resolveReady = r; });
   const mem = new Map();
   let cur = blankDraft('shoes');
   let activeTab = 'capture';
   let invTypeFilter = '';
+  let matchTypeFilter = '';
+  let blitzState = { on: false, shelf: '', row: '' };
   let slotUrls = [];
+
+  function loadBlitzState() {
+    try {
+      const raw = localStorage.getItem('stockstudio_blitz');
+      if (raw) blitzState = { on: false, shelf: '', row: '', ...JSON.parse(raw) };
+    } catch (e) {}
+  }
+
+  function saveBlitzState() {
+    try { localStorage.setItem('stockstudio_blitz', JSON.stringify(blitzState)); } catch (e) {}
+  }
+
+  function activeShelfLabel() {
+    if (!blitzState.shelf) return '';
+    return blitzState.row ? `${blitzState.shelf} · ${blitzState.row}` : blitzState.shelf;
+  }
+
+  function countItemsAtLocation(locLabel) {
+    const target = String(locLabel || '').trim().toLowerCase();
+    if (!target) return 0;
+    let count = 0;
+    for (const p of mem.values()) {
+      const pLoc = String(p.location || '').trim().toLowerCase();
+      const vMatch = (p.variants || []).some((v) => String(v.location || p.location || '').trim().toLowerCase() === target);
+      if (pLoc === target || vMatch) count++;
+    }
+    return count;
+  }
   const thumbCache = new Map();
   let draftTimer = null;
   let storageWarned = false;
@@ -430,18 +478,32 @@
     }
   }
 
-  async function dbPut(record) {
+  async function dbPut(record, fromRemote = false) {
+    if (!fromRemote) record._pendingSync = true;
     mem.set(record.sku, record);
     if (idb) {
       try { await idbTx('readwrite', (s) => s.put(record)); } catch (e) { warnStorage(); }
     }
+    if (!fromRemote && window.StockCloud && window.StockCloud.syncProduct) {
+      window.StockCloud.syncProduct(record);
+    }
   }
 
-  async function dbDelete(sku) {
+  async function dbSaveLocalOnly(record) {
+    mem.set(record.sku, record);
+    if (idb) {
+      try { await idbTx('readwrite', (s) => s.put(record)); } catch (e) {}
+    }
+  }
+
+  async function dbDelete(sku, fromRemote = false) {
     mem.delete(sku);
     dropThumb(sku);
     if (idb) {
       try { await idbTx('readwrite', (s) => s.delete(sku)); } catch (e) { warnStorage(); }
+    }
+    if (!fromRemote && window.StockCloud && window.StockCloud.deleteProduct) {
+      window.StockCloud.deleteProduct(sku);
     }
   }
 
@@ -670,7 +732,82 @@
     }
   }
 
+  function renderBlitzBar() {
+    const loc = activeShelfLabel();
+    $('#view-capture').classList.toggle('blitz-on', Boolean(blitzState.on));
+    const tBtn = $('#btn-blitz-toggle');
+    tBtn.classList.toggle('on', Boolean(blitzState.on));
+    tBtn.setAttribute('aria-pressed', String(Boolean(blitzState.on)));
+    tBtn.textContent = blitzState.on ? '⚡ Blitz ON' : '⚡ Blitz';
+
+    $('#lbl-name').innerHTML = 'Product name <span class="req">*</span>';
+
+    const badge = $('#active-loc-badge');
+    if (loc) {
+      const rowCount = countItemsAtLocation(loc);
+      badge.hidden = false;
+      badge.textContent = `📍 ${loc} · ${rowCount} saved`;
+    } else {
+      badge.hidden = true;
+    }
+
+    $('#blitz-hint').textContent = blitzState.on
+      ? (loc ? `Blitz locked on ${loc}: enter Name → snap 1 photo → tap sizes → Save.` : 'Blitz ON: tap a shelf & row above, then enter Name → snap 1 photo → tap sizes → Save.')
+      : 'Tap a shelf & row — it stays locked after Save & Next so you don\'t retype it.';
+
+    $('#btn-match-photo').textContent = `🖼️ Match (${mem.size})`;
+
+    $('#store-shelf-chips').innerHTML = STORE_SHELVES.map((s) =>
+      `<button type="button" class="chip ${blitzState.shelf === s ? 'on' : ''}" data-bshelf="${esc(s)}">${esc(s)}</button>`
+    ).join('');
+
+    $('#store-row-chips').innerHTML = `<button type="button" class="chip ${!blitzState.row ? 'on' : ''}" data-brow="">No row</button>` +
+      STORE_ROWS.map((r) =>
+        `<button type="button" class="chip ${blitzState.row === r ? 'on' : ''}" data-brow="${esc(r)}">${esc(r)}</button>`
+      ).join('');
+  }
+
+  function renderMatchGrid() {
+    const all = [...mem.values()].sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    const q = ($('#match-search').value || '').trim().toLowerCase();
+
+    const pills = [`<button type="button" class="chip ${matchTypeFilter === '' ? 'on' : ''}" data-mtype="">All (${all.length})</button>`];
+    for (const id of TYPE_ORDER) {
+      const c = all.filter((p) => p.type === id).length;
+      if (c > 0 || matchTypeFilter === id) {
+        pills.push(`<button type="button" class="chip ${matchTypeFilter === id ? 'on' : ''}" data-mtype="${esc(id)}">${TYPES[id].icon} ${esc(TYPES[id].label)} (${c})</button>`);
+      }
+    }
+    $('#match-type-chips').innerHTML = pills.join('');
+
+    const filtered = all.filter((p) => {
+      if (matchTypeFilter && p.type !== matchTypeFilter) return false;
+      if (!q) return true;
+      return [p.name, p.sku, p.location, p.brand, ...(p.variants || []).map((v) => v.color + ' ' + (v.location || ''))].join(' ').toLowerCase().includes(q);
+    });
+
+    if (!filtered.length) {
+      $('#match-grid').innerHTML = `<p class="mut" style="grid-column:1/-1;text-align:center;padding:18px 8px">${all.length ? 'No matching items found — this looks like a new item!' : 'No items captured yet.'}</p>`;
+      return;
+    }
+
+    $('#match-grid').innerHTML = filtered.map((p) => {
+      const u = thumbFor(p);
+      const t = typeOf(p.type);
+      const qty = productUnits(p);
+      const loc = p.location || ((p.variants || []).find((v) => v.location)?.location) || '';
+      return `<button type="button" class="match-card" data-match-sku="${esc(p.sku)}">
+        <div class="match-img">${u ? `<img class="match-img" src="${u}" alt="" loading="lazy">` : t.icon}</div>
+        <div class="match-meta">
+          <strong>${esc(p.name)}</strong>
+          <span>${qty} ${qty === 1 ? t.unit : t.units}${loc ? ' · ' + esc(loc) : ''}</span>
+        </div>
+      </button>`;
+    }).join('');
+  }
+
   function renderCapture() {
+    renderBlitzBar();
     const t = typeOf(cur.type);
     const v = V();
 
@@ -736,16 +873,24 @@
     const P = [...mem.values()];
     $('#dl-cats').innerHTML = typeCats.map((c) => `<option value="${esc(c)}">`).join('');
     $('#dl-brands').innerHTML = uniq(P.map((p) => p.brand)).map((b) => `<option value="${esc(b)}">`).join('');
-    $('#dl-locs').innerHTML = uniq(P.map((p) => p.location)).map((l) => `<option value="${esc(l)}">`).join('');
+    $('#dl-locs').innerHTML = uniq([
+      ...P.map((p) => p.location),
+      ...P.flatMap((p) => (p.variants || []).map((vr) => vr.location))
+    ]).map((l) => `<option value="${esc(l)}">`).join('');
     $('#dl-materials').innerHTML = uniq([...DEFAULT_MATERIALS, ...P.map((p) => p.material)]).map((m) => `<option value="${esc(m)}">`).join('');
 
     // Variants
     $('#var-chips').innerHTML = cur.variants.map((vr, i) => {
       const cnt = variantUnits(vr, cur.sizeMode);
       const label = vr.color.trim() || (cur.variants.length === 1 ? 'Default' : `Variant ${i + 1}`);
-      return `<button type="button" class="chip ${i === cur.vi ? 'on' : ''}" data-vi="${i}">${esc(label)} · ${cnt}</button>`;
+      const vloc = (vr.location || '').trim();
+      return `<button type="button" class="chip ${i === cur.vi ? 'on' : ''}" data-vi="${i}">${esc(label)} · ${cnt}${vloc ? ` · 📍${esc(vloc)}` : ''}</button>`;
     }).join('');
     $('#f-color').value = v.color;
+    $('#f-var-location').value = v.location || '';
+    $('#f-var-location').placeholder = cur.location.trim()
+      ? `Inherits "${cur.location.trim()}" — or set another shelf`
+      : 'Same as product shelf, or e.g. Rack B4';
     $('#btn-rm-var').hidden = cur.variants.length <= 1;
 
     const tagName = v.color.trim() ? `— ${v.color.trim()}` : '';
@@ -1168,23 +1313,55 @@
       uniq(pool.map((p) => p.category)).sort().map((c) => `<option value="${esc(c.toLowerCase())}">${esc(c)}</option>`).join('');
     sel.value = [...sel.options].some((o) => o.value === keepCat) ? keepCat : '';
 
+    // Shelf / Location filter dropdown (supports both whole-shelf groups and exact Shelf · Row)
+    const shelfSel = $('#inv-shelf-filter');
+    const keepShelf = shelfSel.value;
+    const shelvesOf = (p) => uniq([
+      ...(p.variants || []).map((vr) => (vr.location || p.location || '').trim()),
+      (p.location || '').trim()
+    ]);
+    const exactShelves = uniq(pool.flatMap(shelvesOf)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+    const shelfGroups = uniq(exactShelves.filter((s) => s.includes(' · ')).map((s) => s.split(' · ')[0].trim()))
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+    const hasUnassigned = pool.some((p) => shelvesOf(p).length === 0 || (p.variants || []).some((vr) => !(vr.location || p.location || '').trim()));
+    shelfSel.innerHTML = '<option value="">All shelves</option>' +
+      shelfGroups.map((g) => `<option value="group:${esc(g.toLowerCase())}">All of ${esc(g)} (all rows)</option>`).join('') +
+      exactShelves.map((s) => `<option value="${esc(s.toLowerCase())}">📍 ${esc(s)}</option>`).join('') +
+      (hasUnassigned ? '<option value="__none__">(No shelf set)</option>' : '');
+    shelfSel.value = [...shelfSel.options].some((o) => o.value === keepShelf) ? keepShelf : '';
+
     // Filter + Sort
     const q = $('#inv-search').value.trim().toLowerCase();
     const fc = sel.value;
+    const fs = shelfSel.value;
     const sortBy = $('#inv-sort').value;
 
     let list = pool.filter((p) => {
       if (fc && p.category.toLowerCase() !== fc) return false;
+      if (fs) {
+        const pShelves = shelvesOf(p).map((s) => s.toLowerCase());
+        const anyBlank = (p.variants || []).some((vr) => !(vr.location || p.location || '').trim());
+        if (fs === '__none__') {
+          if (!anyBlank) return false;
+        } else if (fs.startsWith('group:')) {
+          const grp = fs.slice(6);
+          if (!pShelves.some((s) => s === grp || s.startsWith(grp + ' · '))) return false;
+        } else {
+          if (!pShelves.includes(fs)) return false;
+        }
+      }
       if (!q) return true;
       const hay = [
         p.sku, p.name, p.category, p.brand, p.location, p.barcode, p.material, p.gender, p.notes,
         typeOf(p.type).label,
-        ...p.variants.map((v) => v.color)
+        ...p.variants.map((v) => v.color),
+        ...p.variants.map((v) => v.location || '')
       ].join(' ').toLowerCase();
       return hay.includes(q);
     });
 
-    if (sortBy === 'name') list.sort((a, b) => a.name.localeCompare(b.name));
+    if (sortBy === 'oldest') list.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+    else if (sortBy === 'name') list.sort((a, b) => a.name.localeCompare(b.name));
     else if (sortBy === 'stock-desc') list.sort((a, b) => productUnits(b) - productUnits(a));
     else if (sortBy === 'stock-asc') list.sort((a, b) => productUnits(a) - productUnits(b));
     else if (sortBy === 'price-desc') list.sort((a, b) => (num(b.price) || 0) - (num(a.price) || 0));
@@ -1200,8 +1377,14 @@
       const u = thumbFor(p);
       const qty = productUnits(p);
       const phCount = allPhotosOf(p).length;
-      const meta = [p.sku, p.category || t.label, p.brand, p.location && `Shelf ${p.location}`].filter(Boolean).map(esc).join(' · ');
+      const meta = [p.sku, p.category || t.label, p.brand].filter(Boolean).map(esc).join(' · ');
       const unitLbl = qty === 1 ? t.unit : t.units;
+      const pShelves = shelvesOf(p);
+      const shelfTag = pShelves.map((s) => {
+        const varNames = (p.variants || []).filter((vr) => (vr.location || p.location || '').trim().toLowerCase() === s.toLowerCase() && vr.color).map((vr) => vr.color);
+        const suffix = pShelves.length > 1 && varNames.length ? ` (${varNames.join(', ')})` : '';
+        return `<button type="button" class="tag tag-shelf" data-filter-shelf="${esc(s.toLowerCase())}" title="Filter by shelf ${esc(s)}">📍 ${esc(s)}${esc(suffix)}</button>`;
+      }).join('');
       return `<article class="inv-card" data-sku="${esc(p.sku)}">
         <div class="inv-thumb" data-edit="${esc(p.sku)}">${u ? `<img class="inv-thumb" src="${u}" alt="" loading="lazy" decoding="async">` : t.icon}</div>
         <div class="inv-body" data-edit="${esc(p.sku)}">
@@ -1212,6 +1395,7 @@
           <div class="inv-meta">${meta}</div>
           <div class="inv-tags">
             <span class="tag ${qty > 0 ? 'tag-stock' : 'tag-zero'}">${qty} ${unitLbl}</span>
+            ${shelfTag}
             <span class="tag">${p.variants.length} var</span>
             <span class="tag">📷 ${phCount}</span>
           </div>
@@ -1252,6 +1436,7 @@
       notes: p.notes,
       variants: p.variants.map((v) => ({
         color: v.color,
+        location: v.location || '',
         qty: v.qty != null ? v.qty : 1,
         sizes: v.sizes.map((s) => ({ ...s })),
         photos: { ...v.photos },
@@ -1295,6 +1480,7 @@
       notes: p.notes,
       variants: p.variants.map((v) => ({
         color: v.color,
+        location: v.location || '',
         qty: v.qty != null ? v.qty : 1,
         sizes: v.sizes.map((s) => ({ ...s })),
         photos: {} // fresh photos for the new item
@@ -1344,6 +1530,9 @@
     const v = V();
     const target = slotId === '__extra__' ? nextExtraSlotId(v) : slotId;
     v.photos[target] = blob;
+    if (v.photoUrls) delete v.photoUrls[target];
+    if (v.photoDocIds) delete v.photoDocIds[target];
+    v.thumbDataUrl = '';
     if (Array.isArray(v.aiSlots)) v.aiSlots = v.aiSlots.filter((s) => s !== target);
     renderCapture();
     markDirty();
@@ -1375,10 +1564,11 @@
 
       for (const v of p.variants) {
         const photoPaths = slotOrderFor(p, v).filter((s) => v.photos[s]).map((s) => photoRelPath(p, v, s)).join(' | ');
+        const vLoc = (v.location || p.location || '').trim();
         if (p.sizeMode === 'onesize') {
           rows.push([
             p.sku, p.name, t.label, p.category, p.brand, p.gender, p.material, p.condition,
-            p.costPrice, p.price, margin, p.location, p.barcode, p.notes,
+            p.costPrice, p.price, margin, vLoc, p.barcode, p.notes,
             v.color, 'One Size', 'One Size', variantUnits(v, 'onesize'), t.units, photoPaths
           ]);
         } else {
@@ -1386,7 +1576,7 @@
           for (const s of sizes) {
             rows.push([
               p.sku, p.name, t.label, p.category, p.brand, p.gender, p.material, p.condition,
-              p.costPrice, p.price, margin, p.location, p.barcode, p.notes,
+              p.costPrice, p.price, margin, vLoc, p.barcode, p.notes,
               v.color, 'Sized', s.size, s.qty, t.units, photoPaths
             ]);
           }
@@ -1399,6 +1589,7 @@
   function buildWooCsv() {
     const baseUrl = (settings.wooBaseUrl || '').trim().replace(/\/+$/, '');
     const imgRef = (p, v, slotId) => {
+      if (!baseUrl && v.photoUrls && v.photoUrls[slotId]) return v.photoUrls[slotId];
       const rel = photoRelPath(p, v, slotId);
       const fname = rel.split('/').pop();
       return baseUrl ? `${baseUrl}/${fname}` : fname;
@@ -1473,7 +1664,7 @@
             '', vImgs, p.sku,
             useColorAttr ? 'Colour' : '', useColorAttr ? vColor : '', '', useColorAttr ? 1 : '',
             hasSizes ? 'Size' : '', hasSizes ? e.size : '', '', hasSizes ? 1 : '',
-            p.costPrice, p.location, '', '', '', '', ''
+            p.costPrice, (v.location || p.location || '').trim(), '', '', '', '', ''
           ]);
         }
       }
@@ -1556,6 +1747,7 @@
           }
           variantsMeta.push({
             color: v.color,
+            location: v.location || '',
             qty: v.qty,
             sizes: v.sizes,
             photoFiles: photoMap,
@@ -1648,6 +1840,7 @@
             }
             variants.push({
               color: bv.color || '',
+              location: bv.location || '',
               qty: bv.qty != null ? bv.qty : 1,
               sizes: Array.isArray(bv.sizes) ? bv.sizes : [],
               photos,
@@ -1751,6 +1944,70 @@
       btn.addEventListener('click', () => setTab(btn.dataset.tab));
     });
 
+    // Sticky Store Shelf + Row Bar & Fast Blitz Toggle
+    const applyActiveLocToDraft = () => {
+      const loc = activeShelfLabel();
+      if (!cur.orig) {
+        cur.location = loc;
+        $('#f-location').value = loc;
+      } else if (loc) {
+        // When editing an existing product, suggest setting active variant's shelf without wiping main shelf
+        V().location = loc;
+        $('#f-var-location').value = loc;
+      }
+      renderCapture();
+      markDirty();
+    };
+
+    $('#store-shelf-chips').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-bshelf]');
+      if (!btn) return;
+      const picked = btn.dataset.bshelf;
+      blitzState.shelf = blitzState.shelf === picked ? '' : picked;
+      if (!blitzState.shelf) blitzState.row = '';
+      saveBlitzState();
+      applyActiveLocToDraft();
+    });
+
+    $('#store-row-chips').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-brow]');
+      if (!btn) return;
+      blitzState.row = btn.dataset.brow;
+      saveBlitzState();
+      applyActiveLocToDraft();
+    });
+
+    $('#btn-blitz-toggle').addEventListener('click', () => {
+      blitzState.on = !blitzState.on;
+      saveBlitzState();
+      renderBlitzBar();
+      showToast(blitzState.on ? '⚡ Blitz Mode ON — fast shelf capture!' : 'Standard mode restored.');
+    });
+
+    // Visual Photo Match Modal ("Already Snapped?")
+    $('#btn-match-photo').addEventListener('click', () => {
+      $('#match-search').value = '';
+      renderMatchGrid();
+      $('#dlg-match').showModal();
+    });
+    $('#btn-match-close').addEventListener('click', () => $('#dlg-match').close());
+    $('#match-search').addEventListener('input', renderMatchGrid);
+    $('#match-type-chips').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-mtype]');
+      if (!btn) return;
+      matchTypeFilter = btn.dataset.mtype;
+      renderMatchGrid();
+    });
+    $('#match-grid').addEventListener('click', async (e) => {
+      const card = e.target.closest('[data-match-sku]');
+      if (!card) return;
+      const sku = card.dataset.matchSku;
+      $('#dlg-match').close();
+      await openForEdit(sku);
+      const loc = activeShelfLabel();
+      if (loc) showToast(`Opened existing item — add stock or set variant shelf to ${loc}!`, 4500);
+    });
+
     // Top bar actions
     $('#btn-export-quick').addEventListener('click', () => {
       if (!mem.size) {
@@ -1766,6 +2023,8 @@
       $('#set-photo-quality').value = settings.photoQuality;
       $('#set-photo-folders').value = settings.photoFolders;
       $('#set-woo-base').value = settings.wooBaseUrl;
+      $('#set-cld-cloud').value = settings.cldCloud || '';
+      $('#set-cld-preset').value = settings.cldPreset || '';
       $('#set-ai-key').value = settings.aiKey || '';
       $('#set-ai-model').value = settings.aiModel || 'gemini-nano-banana-2.1';
       $('#set-ai-style').value = settings.aiStyle || 'white';
@@ -2041,16 +2300,25 @@
     });
 
     // Variants
-    $('#f-color').addEventListener('input', (e) => {
-      V().color = e.target.value;
+    const updateActiveVariantChip = () => {
       const chip = document.querySelector(`#var-chips [data-vi="${cur.vi}"]`);
       if (chip) {
         const cnt = variantUnits(V(), cur.sizeMode);
-        chip.textContent = `${V().color.trim() || (cur.variants.length === 1 ? 'Default' : `Variant ${cur.vi + 1}`)} · ${cnt}`;
+        const vloc = (V().location || '').trim();
+        chip.textContent = `${V().color.trim() || (cur.variants.length === 1 ? 'Default' : `Variant ${cur.vi + 1}`)} · ${cnt}${vloc ? ` · 📍${vloc}` : ''}`;
       }
+    };
+    $('#f-color').addEventListener('input', (e) => {
+      V().color = e.target.value;
+      updateActiveVariantChip();
       const tagName = V().color.trim() ? `— ${V().color.trim()}` : '';
       $('#lbl-stock-for').textContent = tagName;
       $('#lbl-photo-for').textContent = tagName;
+      markDirty();
+    });
+    $('#f-var-location').addEventListener('input', (e) => {
+      V().location = e.target.value;
+      updateActiveVariantChip();
       markDirty();
     });
 
@@ -2270,6 +2538,9 @@
       try {
         const imgBlob = await callGeminiImage(ref.blob, buildViewPrompt(slotId, slotLabel(cur.type, slotId)));
         v.photos[slotId] = imgBlob;
+        if (v.photoUrls) delete v.photoUrls[slotId];
+        if (v.photoDocIds) delete v.photoDocIds[slotId];
+        v.thumbDataUrl = '';
         if (!Array.isArray(v.aiSlots)) v.aiSlots = [];
         if (!v.aiSlots.includes(slotId)) v.aiSlots.push(slotId);
         renderCapture();
@@ -2324,7 +2595,10 @@
 
     $('#btn-save').addEventListener('click', async () => {
       const name = cur.name.trim();
-      if (!name) { $('#f-name').focus(); return showToast('Enter a product name first.'); }
+      if (!name) {
+        $('#f-name').focus();
+        return showToast('Product name is required so items stay identifiable even if moved.');
+      }
 
       let sku = cleanCode(cur.sku);
       if (!sku) sku = nextAutoSku(cur.type, cur.orig, name);
@@ -2397,20 +2671,28 @@
         notes: cur.notes.trim(),
         variants: cur.variants.map((v) => ({
           color: v.color.trim(),
+          location: (v.location || '').trim(),
           qty: cur.sizeMode === 'onesize' ? Math.max(0, Math.floor(Number(v.qty) || 0)) : v.sizes.reduce((a, s) => a + s.qty, 0),
           sizes: cur.sizeMode === 'sized' ? v.sizes.map((s) => ({ ...s })) : [],
           photos: { ...v.photos },
+          photoUrls: v.photoUrls ? { ...v.photoUrls } : {},
+          photoDocIds: v.photoDocIds ? { ...v.photoDocIds } : {},
+          thumbDataUrl: v.thumbDataUrl || '',
           aiSlots: Array.isArray(v.aiSlots) ? [...v.aiSlots] : []
         }))
       };
 
       if (rec.category) addCustomCategory(rec.type, rec.category);
       const wasEdit = Boolean(cur.orig);
-      if (cur.orig && cur.orig !== sku) await dbDelete(cur.orig);
+      const oldSku = cur.orig;
+      // Write new record FIRST before deleting old SKU so a crash/quota error can never lose data
       await dbPut(rec);
+      if (oldSku && oldSku !== sku) await dbDelete(oldSku);
 
       const keepType = cur.type;
       cur = blankDraft(keepType);
+      const stickyLoc = activeShelfLabel();
+      if (stickyLoc) cur.location = stickyLoc;
       $('#more-details').open = false;
       renderCapture();
       await saveDraft();
@@ -2421,6 +2703,7 @@
     // Inventory tab controls
     $('#inv-search').addEventListener('input', renderInventory);
     $('#inv-cat-filter').addEventListener('change', renderInventory);
+    $('#inv-shelf-filter').addEventListener('change', renderInventory);
     $('#inv-sort').addEventListener('change', renderInventory);
     $('#inv-type-filters').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-ftype]');
@@ -2448,6 +2731,14 @@
     });
 
     $('#inv-list').addEventListener('click', async (e) => {
+      const shelfBtn = e.target.closest('[data-filter-shelf]');
+      if (shelfBtn) {
+        e.stopPropagation();
+        const sel = $('#inv-shelf-filter');
+        sel.value = sel.value === shelfBtn.dataset.filterShelf ? '' : shelfBtn.dataset.filterShelf;
+        renderInventory();
+        return;
+      }
       const delBtn = e.target.closest('[data-del]');
       if (delBtn) {
         const sku = delBtn.dataset.del;
@@ -2501,6 +2792,16 @@
       settings.wooBaseUrl = e.target.value.trim();
       saveSettings();
     });
+    $('#set-cld-cloud').addEventListener('input', (e) => {
+      settings.cldCloud = e.target.value.trim();
+      saveSettings();
+      window.StockCloud?.refreshStorageNote?.();
+    });
+    $('#set-cld-preset').addEventListener('input', (e) => {
+      settings.cldPreset = e.target.value.trim();
+      saveSettings();
+      window.StockCloud?.refreshStorageNote?.();
+    });
     $('#set-ai-key').addEventListener('input', (e) => {
       settings.aiKey = e.target.value.trim();
       saveSettings();
@@ -2525,7 +2826,10 @@
     $('#btn-wipe-all').addEventListener('click', async () => {
       if (!mem.size) return showToast('Inventory is already empty.');
       $('#dlg-settings').close();
-      if (!await confirmDialog(`Delete ALL ${mem.size} saved products? Make sure you exported a ZIP backup first!`, { title: 'Delete Everything', okText: 'Delete All', danger: true })) {
+      if (!await confirmDialog(`Step 1 of 2: Delete ALL ${mem.size} saved products locally AND in Firebase? Export a ZIP backup first!`, { title: 'Delete Everything?', okText: 'Continue', danger: true })) {
+        return;
+      }
+      if (!await confirmDialog(`Final confirmation: permanently erase all ${mem.size} products? This cannot be undone.`, { title: 'Confirm Permanent Erase', okText: 'Yes, Erase All', danger: true })) {
         return;
       }
       for (const sku of [...mem.keys()]) await dbDelete(sku);
@@ -2539,6 +2843,7 @@
   async function init() {
     loadSettings();
     loadTaxonomy();
+    loadBlitzState();
     bindEvents();
 
     // Register PWA service worker only when served over http(s) outside the Android APK WebView
@@ -2567,8 +2872,45 @@
       } catch (e) { console.error(e); }
     }
 
+    if (!cur.location && !cur.orig && activeShelfLabel()) {
+      cur.location = activeShelfLabel();
+    }
+    resolveReady();
     renderCapture();
   }
+
+  // Expose clean sync bridge for firebase-sync.js
+  window.StockApp = {
+    ready: appReady,
+    toast: showToast,
+    getSettings: () => ({ ...settings }),
+    getAllProducts: () => [...mem.values()],
+    getProduct: (sku) => mem.get(sku) || null,
+    saveLocalMeta: dbSaveLocalOnly,
+    getTaxonomy: () => ({ types: [...customTaxonomy.types], cats: { ...customTaxonomy.cats } }),
+    applyRemotePut: async (raw) => {
+      const rec = normalizeRecord(raw);
+      await dbPut(rec, true);
+      renderHeaderStats();
+      if (activeTab === 'inventory') renderInventory();
+      else renderSkuDuplicateWarning();
+    },
+    applyRemoteDelete: async (sku) => {
+      if (!mem.has(sku)) return;
+      await dbDelete(sku, true);
+      renderHeaderStats();
+      if (activeTab === 'inventory') renderInventory();
+    },
+    applyRemoteTaxonomy: (tax) => {
+      customTaxonomy = {
+        types: Array.isArray(tax.types) ? tax.types : [],
+        cats: tax.cats && typeof tax.cats === 'object' ? tax.cats : {}
+      };
+      saveTaxonomy(true);
+      renderCapture();
+      if (activeTab === 'inventory') renderInventory();
+    }
+  };
 
   init();
 })();

@@ -7,6 +7,7 @@ Offline-first inventory capture for **shoes and accessories** (ties, belts, brac
 - `stock-studio.apk` — Offline Android app (install directly on your Android phone; launcher name **Stock Desk**).
 - `app/` — Mobile web app & PWA (`index.html`, `app.css`, `app.js`, `manifest.webmanifest`, `sw.js`, `jszip.min.js`, `zxing.min.js`).
 - `ai_studio.py` — Zero-dependency PC batch script that takes your exported ZIP (with just 1 photo per product) and uses Google Gemini to generate all missing studio views + rebuild `inventory.csv`, `woocommerce.csv`, and `backup.json`.
+- `local_studio_cleaner.py` — 100% free (`$0`, unlimited, offline) local PC studio background cleaner (`rembg` + `Pillow`) that strips messy shelf/hand backgrounds from every photo in a Stock Studio ZIP (or folder) and centers each product on a crisp pure-white `#FFFFFF` studio background with soft shadow.
 - `build_apk.py` — Rebuilds and signs `stock-studio.apk` (JAR v1 + APK Signature Scheme v2) using the persistent signing key in `signing/`.
 
 ## Fastest Shop-Floor Workflow (1 Photo Per Product + AI)

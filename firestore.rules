@@ -1,0 +1,221 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Stock Studio Inventory Web App
+// ===============================================================
+//
+// All store data is strictly private per authenticated user under
+// `/stores/{uid}/...`. No public reads or writes are allowed anywhere.
+//
+// Collection: /stores/{uid}/products/{sku}
+// Document ID: {sku} (must match the document's `sku` field)
+// Fields:
+//   - sku: string (required, immutable, 1..120 chars, must equal document ID {sku})
+//   - ts: int | float (required, > 0) - epoch ms timestamp (updated on save)
+//   - type: string (required, 1..40 chars) - product type ID (built-in or custom)
+//   - sizeMode: string (required, 'onesize' | 'sized') - inventory sizing mode
+//   - name: string (required, 1..200 chars) - product display name
+//   - category: string (optional, 0..120 chars) - product category
+//   - brand: string (optional, 0..120 chars) - brand name
+//   - price: string (optional, 0..32 chars) - retail price string
+//   - costPrice: string (optional, 0..32 chars) - cost price string
+//   - location: string (optional, 0..120 chars) - storage bin/shelf location
+//   - barcode: string (optional, 0..120 chars) - EAN/UPC/barcode value
+//   - gender: string (optional, 0..32 chars) - target gender
+//   - material: string (optional, 0..120 chars) - material composition
+//   - condition: string (optional, 0..64 chars) - item condition
+//   - notes: string (optional, 0..4000 chars) - freeform product notes
+//   - variants: list<map> (required, 1..40 items) - color/size/photo variants
+//   - updatedBy: string (required, must equal request.auth.uid) - writer UID
+//
+// Subcollection: /stores/{uid}/products/{sku}/photos/{photoId}
+// Document ID: {photoId} (must match the document's `id` field)
+// Fields:
+//   - id: string (required, immutable, 1..120 chars, must equal document ID {photoId})
+//   - slot: string (required, 1..60 chars) - photo slot identifier (e.g., cover, studio, extra-1)
+//   - variantIdx: int (required, 0..40) - index into parent product's variants list
+//   - dataUrl: string (required, 20..850000 chars, data:image/(jpeg|png|webp);base64,...) - compressed image data URL
+//   - ts: int | float (required, > 0) - epoch ms timestamp
+//   - updatedBy: string (required, must equal request.auth.uid) - writer UID
+//
+// Document: /stores/{uid}/meta/taxonomy
+// Document ID: 'taxonomy'
+// Fields:
+//   - types: list (required, 0..40 items) - custom product type definitions
+//   - cats: map (required, 0..100 entries) - custom categories keyed by type ID
+//   - updatedAt: int | float (required, >= 0) - epoch ms last-modified timestamp
+//   - updatedBy: string (required, must equal request.auth.uid) - writer UID
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the caller is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated caller owns the store path `{uid}`
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    // Verify document contains all required top-level keys
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    // Verify document contains only explicitly allowed top-level keys
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    // Validate required string field length bounds
+    function validStringLength(data, field, minLen, maxLen) {
+      return data[field] is string &&
+             data[field].size() >= minLen &&
+             data[field].size() <= maxLen;
+    }
+
+    // Validate optional string field (if present, must be string within bounds)
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) ||
+             (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // Validate positive number (int or float, > 0)
+    function isPositiveNumber(val) {
+      return (val is int || val is float) && val > 0;
+    }
+
+    // Validate non-negative number (int or float, >= 0)
+    function isNonNegativeNumber(val) {
+      return (val is int || val is float) && val >= 0;
+    }
+
+    // Validate list type and size bounds
+    function isValidList(val, minSize, maxSize) {
+      return val is list && val.size() >= minSize && val.size() <= maxSize;
+    }
+
+    // Verify immutable fields are not modified on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidProduct(data, skuId) {
+      return hasOnlyAllowedFields(data, [
+               'sku', 'ts', 'type', 'sizeMode', 'name',
+               'category', 'brand', 'price', 'costPrice', 'location',
+               'barcode', 'gender', 'material', 'condition', 'notes',
+               'variants', 'updatedBy'
+             ]) &&
+             hasRequiredFields(data, [
+               'sku', 'ts', 'type', 'sizeMode', 'name', 'variants', 'updatedBy'
+             ]) &&
+             validStringLength(data, 'sku', 1, 120) &&
+             data.sku == skuId &&
+             isPositiveNumber(data.ts) &&
+             validStringLength(data, 'type', 1, 40) &&
+             data.sizeMode is string &&
+             data.sizeMode in ['onesize', 'sized'] &&
+             validStringLength(data, 'name', 1, 200) &&
+             isValidOptionalString(data, 'category', 120) &&
+             isValidOptionalString(data, 'brand', 120) &&
+             isValidOptionalString(data, 'location', 120) &&
+             isValidOptionalString(data, 'barcode', 120) &&
+             isValidOptionalString(data, 'material', 120) &&
+             isValidOptionalString(data, 'price', 32) &&
+             isValidOptionalString(data, 'costPrice', 32) &&
+             isValidOptionalString(data, 'gender', 32) &&
+             isValidOptionalString(data, 'condition', 64) &&
+             isValidOptionalString(data, 'notes', 4000) &&
+             isValidList(data.variants, 1, 40) &&
+             data.variants[0] is map &&
+             data.updatedBy is string &&
+             data.updatedBy == request.auth.uid;
+    }
+
+    function isValidPhoto(data, photoId) {
+      return hasOnlyAllowedFields(data, [
+               'id', 'slot', 'variantIdx', 'dataUrl', 'ts', 'updatedBy'
+             ]) &&
+             hasRequiredFields(data, [
+               'id', 'slot', 'variantIdx', 'dataUrl', 'ts', 'updatedBy'
+             ]) &&
+             validStringLength(data, 'id', 1, 120) &&
+             data.id == photoId &&
+             validStringLength(data, 'slot', 1, 60) &&
+             data.variantIdx is int &&
+             data.variantIdx >= 0 &&
+             data.variantIdx <= 40 &&
+             validStringLength(data, 'dataUrl', 20, 850000) &&
+             data.dataUrl.matches('^data:image/(jpeg|png|webp);base64,.*') &&
+             isPositiveNumber(data.ts) &&
+             data.updatedBy is string &&
+             data.updatedBy == request.auth.uid;
+    }
+
+    function isValidTaxonomy(data) {
+      return hasOnlyAllowedFields(data, [
+               'types', 'cats', 'updatedAt', 'updatedBy'
+             ]) &&
+             hasRequiredFields(data, [
+               'types', 'cats', 'updatedAt', 'updatedBy'
+             ]) &&
+             isValidList(data.types, 0, 40) &&
+             data.cats is map &&
+             data.cats.size() <= 100 &&
+             isNonNegativeNumber(data.updatedAt) &&
+             data.updatedBy is string &&
+             data.updatedBy == request.auth.uid;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /stores/{uid}/products/{sku} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) &&
+                       isValidProduct(request.resource.data, sku);
+      allow update: if isOwner(uid) &&
+                       areImmutableFieldsUnchanged(['sku']) &&
+                       isValidProduct(request.resource.data, sku);
+      allow delete: if isOwner(uid);
+    }
+
+    match /stores/{uid}/products/{sku}/photos/{photoId} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) &&
+                       isValidPhoto(request.resource.data, photoId);
+      allow update: if isOwner(uid) &&
+                       areImmutableFieldsUnchanged(['id']) &&
+                       isValidPhoto(request.resource.data, photoId);
+      allow delete: if isOwner(uid);
+    }
+
+    match /stores/{uid}/meta/taxonomy {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) &&
+                       isValidTaxonomy(request.resource.data);
+      allow update: if isOwner(uid) &&
+                       isValidTaxonomy(request.resource.data);
+      allow delete: if isOwner(uid);
+    }
+
+    // Default deny all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

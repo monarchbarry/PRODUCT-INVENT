@@ -252,6 +252,133 @@ input:focus, select:focus, textarea:focus {
   margin-bottom: 10px;
 }
 .grid-2 .field { margin-bottom: 0; }
+.grid-3 {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 6px;
+}
+@media (max-width: 400px) {
+  .grid-3 { grid-template-columns: 1fr 1fr; }
+  .grid-3 > :last-child { grid-column: span 2; }
+}
+.cloud-pill {
+  border: 1px solid var(--bd);
+  background: var(--bg);
+  color: var(--tx);
+  border-radius: 999px;
+  padding: 0 11px;
+  height: 40px;
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.cloud-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mut);
+}
+.cloud-dot.ok { background: var(--ok); }
+.cloud-dot.busy { background: var(--ac); }
+.cloud-dot.warn { background: var(--warn); }
+.tag-shelf {
+  cursor: pointer;
+  border: 0;
+  background: var(--ac-soft);
+  color: var(--ac);
+}
+
+/* Sticky Store Shelf + Row Bar & Blitz Mode */
+.blitz-card {
+  border-color: var(--bd-strong);
+  padding: 11px 12px;
+}
+.blitz-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.blitz-head-btns {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.blitz-toggle.on {
+  background: var(--warn);
+  color: #fff;
+  border-color: var(--warn);
+  font-weight: 700;
+}
+.row-chips {
+  margin-bottom: 4px;
+  padding-bottom: 2px;
+}
+.row-chips .chip {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+
+/* Blitz Mode hides non-essential floor fields for 8-second capture */
+#view-capture.blitz-on .blitz-hide {
+  display: none !important;
+}
+#view-capture.blitz-on #card-details .grid-2 {
+  grid-template-columns: 1fr;
+}
+
+/* Visual Photo Match Grid */
+.match-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  max-height: 55dvh;
+  overflow-y: auto;
+  margin-top: 6px;
+}
+.match-card {
+  border: 1px solid var(--bd);
+  border-radius: 10px;
+  background: var(--bg);
+  overflow: hidden;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+}
+.match-img {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  background: var(--surface-2);
+  display: grid;
+  place-items: center;
+  font-size: 26px;
+}
+.match-meta {
+  padding: 5px 6px;
+  font-size: 11.5px;
+  line-height: 1.25;
+}
+.match-meta strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.match-meta span {
+  display: block;
+  color: var(--mut);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .row-inline {
   display: flex;

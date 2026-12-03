@@ -1,0 +1,43 @@
+{
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "storage": {
+    "rules": "storage.rules"
+  },
+  "auth": {
+    "providers": {
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Stock Studio",
+        "supportEmail": "internetmonarch@gmail.com",
+        "authorizedRedirectUris": [
+          "https://stock-studio-monarch.firebaseapp.com/__/auth/handler",
+          "https://stock-studio-monarch.web.app/__/auth/handler",
+          "http://localhost:4173"
+        ]
+      }
+    }
+  },
+  "hosting": {
+    "site": "stock-studio-monarch",
+    "public": "app",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "headers": [
+      {
+        "source": "/sw.js",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      }
+    ]
+  }
+}

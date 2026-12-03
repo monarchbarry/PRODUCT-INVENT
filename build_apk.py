@@ -285,9 +285,11 @@ def main():
     if old_lbl in manifest_raw:
         manifest_raw = manifest_raw.replace(old_lbl, new_lbl, 1)
 
-    # Strip PWA manifest link inside APK build to avoid harmless 404 in WebViewAssetLoader
+    # Strip PWA manifest + Firebase module scripts inside offline APK build
     index_html = (APP_DIR / "index.html").read_text(encoding="utf-8")
     index_html = index_html.replace('  <link rel="manifest" href="manifest.webmanifest">\n', "")
+    index_html = index_html.replace('  <script src="firebase-config.js" defer></script>\n', "")
+    index_html = index_html.replace('  <script type="module" src="firebase-sync.js"></script>\n', "")
 
     entries_to_sign = [
         ("AndroidManifest.xml", manifest_raw, zipfile.ZIP_DEFLATED),

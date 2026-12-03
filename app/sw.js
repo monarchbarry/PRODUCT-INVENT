@@ -1,9 +1,11 @@
-const CACHE = 'stock-studio-v6';
+const CACHE = 'stock-studio-v15';
 const ASSETS = [
   './',
   './index.html',
   './app.css',
   './app.js',
+  './firebase-config.js',
+  './firebase-sync.js',
   './jszip.min.js',
   './zxing.min.js',
   './manifest.webmanifest',

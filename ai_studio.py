@@ -237,11 +237,12 @@ def rebuild_inventory_csv(products: list[dict], types: dict) -> str:
             pass
         for v in p.get("variants") or []:
             photos = " | ".join((v.get("photoFiles") or {}).values())
+            vloc = (v.get("location") or p.get("location") or "").strip()
             if p.get("sizeMode") == "onesize":
                 w.writerow([
                     p.get("sku", ""), p.get("name", ""), t["label"], p.get("category", ""), p.get("brand", ""),
                     p.get("gender", ""), p.get("material", ""), p.get("condition", ""),
-                    p.get("costPrice", ""), p.get("price", ""), margin, p.get("location", ""),
+                    p.get("costPrice", ""), p.get("price", ""), margin, vloc,
                     p.get("barcode", ""), p.get("notes", ""), v.get("color", ""), "One Size", "One Size",
                     v.get("qty", 0), t["units"], photos,
                 ])
@@ -251,7 +252,7 @@ def rebuild_inventory_csv(products: list[dict], types: dict) -> str:
                     w.writerow([
                         p.get("sku", ""), p.get("name", ""), t["label"], p.get("category", ""), p.get("brand", ""),
                         p.get("gender", ""), p.get("material", ""), p.get("condition", ""),
-                        p.get("costPrice", ""), p.get("price", ""), margin, p.get("location", ""),
+                        p.get("costPrice", ""), p.get("price", ""), margin, vloc,
                         p.get("barcode", ""), p.get("notes", ""), v.get("color", ""), "Sized", s.get("size", ""),
                         s.get("qty", 0), t["units"], photos,
                     ])
@@ -328,7 +329,7 @@ def rebuild_woo_csv(products: list[dict], types: dict, base_url: str) -> str:
                     "", vimgs, p.get("sku", ""),
                     "Colour" if use_color else "", vc if use_color else "", "", 1 if use_color else "",
                     "Size" if has_sizes else "", e["size"] if has_sizes else "", "", 1 if has_sizes else "",
-                    p.get("costPrice", ""), p.get("location", ""), "", "", "", "", "",
+                    p.get("costPrice", ""), (v.get("location") or p.get("location") or "").strip(), "", "", "", "", "",
                 ])
     return "\ufeff" + buf.getvalue()
 
