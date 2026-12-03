@@ -425,14 +425,19 @@
     </form>
   </dialog>
 
-  <!-- Photo Lightbox Dialog -->
+  <!-- Photo Lightbox Dialog (Step 4 Capture) -->
   <dialog id="dlg-photo" class="modal modal-photo" closedby="any" aria-labelledby="dlg-photo-title">
     <div class="modal-head">
-      <h1 id="dlg-photo-title" class="modal-title">Photo</h1>
+      <div>
+        <h1 id="dlg-photo-title" class="modal-title">Photo</h1>
+        <p class="mut small-hint" id="dlg-photo-counter" style="margin:2px 0 0" hidden></p>
+      </div>
       <button type="button" class="icon-btn" id="btn-photo-close" aria-label="Close photo">✕</button>
     </div>
-    <div class="lightbox-wrap">
+    <div class="lightbox-wrap" id="lightbox-wrap">
+      <button type="button" class="lb-nav lb-prev" id="btn-lb-prev" aria-label="Previous photo" hidden>‹</button>
       <img id="lightbox-img" alt="Product photo preview">
+      <button type="button" class="lb-nav lb-next" id="btn-lb-next" aria-label="Next photo" hidden>›</button>
     </div>
     <p class="mut small-hint" id="lightbox-status" style="margin:0 0 8px;text-align:center" hidden></p>
     <div class="lightbox-actions">
@@ -674,20 +679,50 @@
   </dialog>
 
   <!-- Product Multi-Photo Preview Modal (Inspect Existing Before Creating) -->
-  <dialog id="dlg-prod-preview" class="modal modal-sheet" closedby="any" aria-labelledby="dlg-prev-title">
+  <dialog id="dlg-prod-preview" class="modal modal-photo" closedby="any" aria-labelledby="dlg-prev-title">
     <div class="modal-head">
-      <div>
+      <div style="min-width:0">
         <h1 id="dlg-prev-title" class="modal-title">Product Preview</h1>
         <p class="mut small-hint" id="dlg-prev-meta" style="margin:2px 0 0"></p>
       </div>
       <button type="button" class="icon-btn" id="btn-prev-x" aria-label="Close preview">✕</button>
     </div>
-    <div class="prev-gallery" id="prev-gallery"></div>
+
+    <section class="prev-carousel" id="prev-carousel" aria-roledescription="carousel" aria-label="Product photos">
+      <div class="prev-stage-bar" id="prev-stage-bar">
+        <span class="prev-slide-caption" id="prev-slide-caption">1 / 1</span>
+        <button type="button" class="prev-zoom-btn" id="btn-prev-zoom" aria-label="View full screen">⛶ Full Screen</button>
+      </div>
+      <div class="prev-carousel-controls" id="prev-carousel-controls">
+        <button type="button" class="carousel-arrow" id="btn-prev-slide" aria-label="Previous photo">‹</button>
+        <button type="button" class="carousel-arrow" id="btn-next-slide" aria-label="Next photo">›</button>
+      </div>
+      <div class="prev-track" id="prev-gallery" tabindex="0" role="group" aria-label="Swipe through product photos"></div>
+      <p class="sr-only" id="prev-slide-status" role="status" aria-live="polite"></p>
+      <nav class="prev-thumbs" id="prev-thumbs" aria-label="Choose a photo"></nav>
+    </section>
+
     <div class="prev-stock" id="prev-stock"></div>
     <div class="prev-actions">
       <button type="button" class="btn btn-primary btn-full" id="btn-prev-open">✓ Yes, Same Product — Add Stock / Edit</button>
-      <button type="button" class="btn btn-full" id="btn-prev-close">✕ Different Product — Continue Creating New</button>
+      <button type="button" class="btn btn-dup-new btn-full" id="btn-prev-dup">⧉ Not Same — Duplicate Details as New</button>
+      <button type="button" class="btn btn-full" id="btn-prev-close">✕ Different Product — Continue Blank</button>
     </div>
+  </dialog>
+
+  <!-- Full-Screen Individual Photo Swipe Viewer -->
+  <dialog id="dlg-full-img" class="modal-fullimg" closedby="any" aria-labelledby="fullimg-caption">
+    <div class="fullimg-top">
+      <span class="fullimg-caption" id="fullimg-caption">Photo 1 / 1</span>
+      <button type="button" class="fullimg-close" id="btn-fullimg-close" aria-label="Close full-screen photo">✕</button>
+    </div>
+    <div class="fullimg-controls" id="fullimg-controls">
+      <button type="button" class="carousel-arrow carousel-arrow-lg" id="btn-full-prev" aria-label="Previous photo">‹</button>
+      <button type="button" class="carousel-arrow carousel-arrow-lg" id="btn-full-next" aria-label="Next photo">›</button>
+    </div>
+    <div class="fullimg-track" id="fullimg-track" tabindex="0" role="group" aria-label="Swipe full-screen photos"></div>
+    <p class="sr-only" id="fullimg-status" role="status" aria-live="polite"></p>
+    <p class="fullimg-hint" id="fullimg-hint">Swipe left or right to view each photo clearly</p>
   </dialog>
 
   <!-- Visual Photo Match Dialog (Already Snapped on Another Shelf?) -->

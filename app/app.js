@@ -421,7 +421,11 @@
   let blitzState = { on: false, shelf: '', row: '', spot: '' };
   let slotUrls = [];
   let previewUrls = [];
+  let previewPhotos = [];
+  let previewIndex = 0;
+  let previewFromInventory = false;
   let previewSku = null;
+  let fullImgIndex = 0;
   const imgSigCache = new WeakMap();
   let dismissedDupPairs = new Set();
 
@@ -1023,11 +1027,118 @@
     }).join('');
   }
 
+  function scrollTrackTo(trackEl, idx, instant = false) {
+    if (!trackEl) return;
+    const slides = trackEl.children;
+    if (!slides || !slides[idx]) return;
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    trackEl.scrollTo({
+      left: slides[idx].offsetLeft,
+      behavior: (instant || reduce) ? 'instant' : 'smooth'
+    });
+  }
+
+  function updatePreviewSlideUI(idx, { announce = false } = {}) {
+    const total = previewPhotos.length;
+    const cap = $('#prev-slide-caption');
+    const prevBtn = $('#btn-prev-slide');
+    const nextBtn = $('#btn-next-slide');
+    const controls = $('#prev-carousel-controls');
+    const zoomBtn = $('#btn-prev-zoom');
+    const thumbsNav = $('#prev-thumbs');
+    if (!total) {
+      previewIndex = 0;
+      if (cap) cap.textContent = 'No photos';
+      if (controls) controls.hidden = true;
+      if (zoomBtn) zoomBtn.hidden = true;
+      if (thumbsNav) thumbsNav.hidden = true;
+      return;
+    }
+    const clamped = Math.max(0, Math.min(total - 1, idx));
+    const changed = clamped !== previewIndex;
+    previewIndex = clamped;
+    const ph = previewPhotos[clamped];
+    if (cap) cap.textContent = `${clamped + 1} / ${total}${ph.label ? ' · ' + ph.label : ''}`;
+    if (controls) controls.hidden = total <= 1;
+    if (zoomBtn) zoomBtn.hidden = false;
+    if (thumbsNav) thumbsNav.hidden = total <= 1;
+
+    if (prevBtn && nextBtn) {
+      const prevWasFocused = document.activeElement === prevBtn;
+      const nextWasFocused = document.activeElement === nextBtn;
+      prevBtn.disabled = clamped <= 0;
+      nextBtn.disabled = clamped >= total - 1;
+      if (prevWasFocused && prevBtn.disabled && !nextBtn.disabled) nextBtn.focus();
+      if (nextWasFocused && nextBtn.disabled && !prevBtn.disabled) prevBtn.focus();
+    }
+
+    if (thumbsNav) {
+      thumbsNav.querySelectorAll('[data-thumb-idx]').forEach((btn) => {
+        const isCur = Number(btn.dataset.thumbIdx) === clamped;
+        btn.setAttribute('aria-current', isCur ? 'true' : 'false');
+        if (isCur) {
+          try { btn.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' }); } catch (e) {}
+        }
+      });
+    }
+
+    if (announce && changed) {
+      const st = $('#prev-slide-status');
+      if (st) st.textContent = `Photo ${clamped + 1} of ${total}${ph.label ? ': ' + ph.label : ''}`;
+    }
+  }
+
+  function updateFullImgUI(idx, { announce = false } = {}) {
+    const total = previewPhotos.length;
+    if (!total) return;
+    const clamped = Math.max(0, Math.min(total - 1, idx));
+    const changed = clamped !== fullImgIndex;
+    fullImgIndex = clamped;
+    const ph = previewPhotos[clamped];
+    $('#fullimg-caption').textContent = `${clamped + 1} / ${total}${ph.label ? ' · ' + ph.label : ''}`;
+    const prevBtn = $('#btn-full-prev');
+    const nextBtn = $('#btn-full-next');
+    const controls = $('#fullimg-controls');
+    if (controls) controls.hidden = total <= 1;
+    if (prevBtn && nextBtn) {
+      const pFoc = document.activeElement === prevBtn;
+      const nFoc = document.activeElement === nextBtn;
+      prevBtn.disabled = clamped <= 0;
+      nextBtn.disabled = clamped >= total - 1;
+      if (pFoc && prevBtn.disabled && !nextBtn.disabled) nextBtn.focus();
+      if (nFoc && nextBtn.disabled && !prevBtn.disabled) prevBtn.focus();
+    }
+    $('#fullimg-hint').textContent = total > 1
+      ? 'Swipe left or right to inspect every photo clearly'
+      : 'Pinch to zoom or tap ✕ to close';
+    if (announce && changed) {
+      const st = $('#fullimg-status');
+      if (st) st.textContent = `Photo ${clamped + 1} of ${total}${ph.label ? ': ' + ph.label : ''}`;
+    }
+  }
+
+  function openFullImgViewer(startIdx = 0) {
+    if (!previewPhotos.length) return;
+    const track = $('#fullimg-track');
+    track.innerHTML = previewPhotos.map((ph, i) => `
+      <div class="fullimg-slide" role="group" aria-roledescription="slide" aria-label="${i + 1} of ${previewPhotos.length}">
+        <img src="${ph.url}" alt="${esc(ph.label)}" decoding="async">
+      </div>`).join('');
+    fullImgIndex = Math.max(0, Math.min(previewPhotos.length - 1, startIdx));
+    updateFullImgUI(fullImgIndex, { announce: false });
+    const dlg = $('#dlg-full-img');
+    if (!dlg.open) dlg.showModal();
+    requestAnimationFrame(() => scrollTrackTo(track, fullImgIndex, true));
+  }
+
   function openProductPreview(sku, { fromInventory = false } = {}) {
     const p = mem.get(sku);
     if (!p) return;
     previewUrls.forEach((u) => URL.revokeObjectURL(u));
     previewUrls = [];
+    previewPhotos = [];
+    previewIndex = 0;
+    previewFromInventory = fromInventory;
     previewSku = sku;
 
     const t = typeOf(p.type);
@@ -1036,28 +1147,33 @@
     const meta = [p.barcode ? `Code ${p.barcode}` : '', p.sku, p.category || t.label, p.brand, p.price ? formatMoney(p.price) : ''].filter(Boolean).join(' · ');
     $('#dlg-prev-meta').textContent = meta;
 
-    const photos = [];
     for (const v of (p.variants || [])) {
       for (const slotId of slotOrderFor(p, v)) {
         if (v.photos && v.photos[slotId]) {
           const u = URL.createObjectURL(v.photos[slotId]);
           previewUrls.push(u);
           const lbl = [v.color, slotLabel(p.type, slotId)].filter(Boolean).join(' · ');
-          photos.push({ url: u, label: lbl });
+          previewPhotos.push({ url: u, label: lbl });
         }
       }
     }
 
     const gal = $('#prev-gallery');
-    if (photos.length) {
-      gal.innerHTML = photos.map((ph) => `
-        <div class="prev-photo-card">
-          <img src="${ph.url}" alt="${esc(ph.label)}">
-          <span class="prev-photo-lbl">${esc(ph.label)}</span>
+    const thumbs = $('#prev-thumbs');
+    if (previewPhotos.length) {
+      gal.innerHTML = previewPhotos.map((ph, i) => `
+        <div class="prev-slide" role="group" aria-roledescription="slide" aria-label="${i + 1} of ${previewPhotos.length}" data-slide-idx="${i}" title="Tap to view full screen">
+          <img src="${ph.url}" alt="${esc(ph.label)}" decoding="async">
         </div>`).join('');
+      thumbs.innerHTML = previewPhotos.map((ph, i) => `
+        <button type="button" class="prev-thumb-btn" data-thumb-idx="${i}" aria-label="View photo ${i + 1}: ${esc(ph.label)}" aria-current="${i === 0 ? 'true' : 'false'}">
+          <img src="${ph.url}" alt="">
+        </button>`).join('');
     } else {
-      gal.innerHTML = `<p class="mut" style="grid-column:1/-1;text-align:center;padding:18px 8px">No photos saved for this product yet.</p>`;
+      gal.innerHTML = `<div class="prev-empty-slide">No photos saved for this product yet.</div>`;
+      thumbs.innerHTML = '';
     }
+    updatePreviewSlideUI(0, { announce: false });
 
     const lines = (p.variants || []).map((v) => {
       const vName = v.color || 'Default';
@@ -1074,11 +1190,15 @@
     $('#btn-prev-open').textContent = fromInventory
       ? '✎ Edit / Update Stock'
       : '✓ Yes, Same Product — Add Stock / Edit';
+    $('#btn-prev-dup').textContent = fromInventory
+      ? '⧉ Duplicate as New Product'
+      : '⧉ Not Same — Duplicate Details as New';
     $('#btn-prev-close').textContent = fromInventory
       ? 'Close'
-      : '✕ Different Product — Continue Creating New';
+      : '✕ Different Product — Continue Blank';
 
     $('#dlg-prod-preview').showModal();
+    requestAnimationFrame(() => scrollTrackTo(gal, 0, true));
   }
 
   /* ==================== COMPARE & MERGE EXISTING PRODUCTS ==================== */
@@ -2193,38 +2313,47 @@
     markDirty();
   }
 
-  async function duplicateProduct(sku) {
+  async function duplicateProduct(sku, { fromSimilar = false } = {}) {
     const p = mem.get(sku);
     if (!p) return;
-    if (hasDraftData(cur) && !await confirmDialog('Start a duplicated product and replace your current draft?', { title: 'Duplicate Product', okText: 'Duplicate' })) {
+    if (!fromSimilar && hasDraftData(cur) && !await confirmDialog('Start a duplicated product and replace your current draft?', { title: 'Duplicate Product', okText: 'Duplicate' })) {
       return;
     }
     const t = typeOf(p.type);
+    const typedCode = fromSimilar ? (cur.barcode || '').trim() : '';
+    const keepNewCode = typedCode && typedCode.toLowerCase() !== (p.barcode || '').trim().toLowerCase() ? typedCode : '';
+    const typedName = fromSimilar ? (cur.name || '').trim() : '';
+    const useTypedName = typedName && typedName.length >= 3 && typedName.toLowerCase() !== p.name.trim().toLowerCase() && !p.name.trim().toLowerCase().includes(typedName.toLowerCase());
+    const newName = useTypedName ? typedName : `${p.name} (Style 2)`;
+    const stickyLoc = activeShelfLabel();
+
     cur = {
       ...blankDraft(p.type),
       type: p.type,
       sizeMode: p.sizeMode || t.defaultMode,
       preset: t.defaultPreset,
-      name: p.name + ' (Copy)',
-      sku: nextAutoSku(p.type, null, p.name + ' Copy'),
+      name: newName,
+      sku: nextAutoSku(p.type, null, newName),
       skuManual: false,
       category: p.category,
       brand: p.brand,
       price: p.price,
       costPrice: p.costPrice || '',
-      location: p.location,
-      barcode: '',
+      location: stickyLoc || p.location,
+      barcode: keepNewCode,
       gender: p.gender || '',
       material: p.material || '',
       condition: p.condition || '',
       notes: p.notes,
-      variants: p.variants.map((v) => ({
-        color: v.color,
-        location: v.location || '',
-        qty: v.qty != null ? v.qty : 1,
-        sizes: v.sizes.map((s) => ({ ...s })),
-        photos: {} // fresh photos for the new item
-      })),
+      variants: fromSimilar
+        ? [mkVariant('')]
+        : p.variants.map((v) => ({
+            color: v.color,
+            location: v.location || '',
+            qty: v.qty != null ? v.qty : 1,
+            sizes: v.sizes.map((s) => ({ ...s })),
+            photos: {} // fresh photos for the new item
+          })),
       vi: 0,
       orig: null
     };
@@ -2234,21 +2363,56 @@
     markDirty();
     $('#f-name').focus();
     $('#f-name').select();
-    showToast(`Duplicated "${p.name}" — update name & take photos.`);
+    showToast(fromSimilar
+      ? `Copied details from "${p.name}" (type, brand, price & specs) — update code/name, stock & new photos!`
+      : `Duplicated "${p.name}" — update name & take photos.`, 4500);
   }
 
-  /* ==================== PHOTO LIGHTBOX ==================== */
+  /* ==================== PHOTO LIGHTBOX (CAPTURE STEP 4) ==================== */
+  function lightboxSlots() {
+    const v = V();
+    return slotOrderFor(cur, v).filter((id) => Boolean(v.photos && v.photos[id]));
+  }
+
+  function stepLightbox(delta) {
+    if (!lightboxState) return;
+    const slots = lightboxSlots();
+    if (slots.length <= 1) return;
+    const idx = slots.indexOf(lightboxState.slotId);
+    if (idx < 0) return;
+    const nextIdx = (idx + delta + slots.length) % slots.length;
+    openLightbox(slots[nextIdx]);
+  }
+
   function openLightbox(slotId) {
     const blob = V().photos[slotId];
     if (!blob) return;
     if (lightboxState && lightboxState.url) URL.revokeObjectURL(lightboxState.url);
     const url = URL.createObjectURL(blob);
     lightboxState = { slotId, url };
+    const slots = lightboxSlots();
+    const idx = slots.indexOf(slotId);
     $('#dlg-photo-title').textContent = `${slotLabel(cur.type, slotId)} Photo`;
+    const counter = $('#dlg-photo-counter');
+    const prevBtn = $('#btn-lb-prev');
+    const nextBtn = $('#btn-lb-next');
+    if (slots.length > 1 && idx >= 0) {
+      if (counter) {
+        counter.hidden = false;
+        counter.textContent = `${idx + 1} of ${slots.length} · Swipe left or right`;
+      }
+      if (prevBtn) prevBtn.hidden = false;
+      if (nextBtn) nextBtn.hidden = false;
+    } else {
+      if (counter) counter.hidden = true;
+      if (prevBtn) prevBtn.hidden = true;
+      if (nextBtn) nextBtn.hidden = true;
+    }
     $('#lightbox-img').src = url;
     const lst = $('#lightbox-status');
     if (lst) { lst.hidden = true; lst.textContent = ''; lst.style.color = ''; }
-    $('#dlg-photo').showModal();
+    const dlg = $('#dlg-photo');
+    if (!dlg.open) dlg.showModal();
   }
 
   function closeLightbox() {
@@ -2794,11 +2958,119 @@
     });
     $('#btn-show-all-matches').addEventListener('click', () => $('#btn-match-photo').click());
 
-    // Product Multi-Photo Preview Modal events
+    // Product Multi-Photo Preview Modal & Swipeable Carousel events
     const prevDlg = $('#dlg-prod-preview');
+    const prevTrack = $('#prev-gallery');
+    const fullDlg = $('#dlg-full-img');
+    const fullTrack = $('#fullimg-track');
+
+    const nearestSlideIdx = (trackEl) => {
+      const w = trackEl.clientWidth || 1;
+      return Math.round(trackEl.scrollLeft / w);
+    };
+
+    const bindTrackSync = (trackEl, onUpdate) => {
+      let rafPending = false;
+      let settleTimer = null;
+      const supportsScrollEnd = 'onscrollend' in window;
+      trackEl.addEventListener('scroll', () => {
+        if (!rafPending) {
+          rafPending = true;
+          requestAnimationFrame(() => {
+            rafPending = false;
+            onUpdate(nearestSlideIdx(trackEl), false);
+          });
+        }
+        if (!supportsScrollEnd) {
+          clearTimeout(settleTimer);
+          settleTimer = setTimeout(() => onUpdate(nearestSlideIdx(trackEl), true), 140);
+        }
+      }, { passive: true });
+      if (supportsScrollEnd) {
+        trackEl.addEventListener('scrollend', () => onUpdate(nearestSlideIdx(trackEl), true));
+      }
+    };
+
+    bindTrackSync(prevTrack, (idx, settled) => updatePreviewSlideUI(idx, { announce: settled }));
+    bindTrackSync(fullTrack, (idx, settled) => updateFullImgUI(idx, { announce: settled }));
+
+    $('#btn-prev-slide').addEventListener('click', () => {
+      const next = Math.max(0, previewIndex - 1);
+      updatePreviewSlideUI(next, { announce: true });
+      scrollTrackTo(prevTrack, next);
+    });
+    $('#btn-next-slide').addEventListener('click', () => {
+      const next = Math.min(previewPhotos.length - 1, previewIndex + 1);
+      updatePreviewSlideUI(next, { announce: true });
+      scrollTrackTo(prevTrack, next);
+    });
+    $('#prev-thumbs').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-thumb-idx]');
+      if (!btn) return;
+      const idx = Number(btn.dataset.thumbIdx);
+      updatePreviewSlideUI(idx, { announce: true });
+      scrollTrackTo(prevTrack, idx);
+    });
+    prevTrack.addEventListener('click', (e) => {
+      const slide = e.target.closest('[data-slide-idx]');
+      if (slide) openFullImgViewer(Number(slide.dataset.slideIdx));
+    });
+    $('#btn-prev-zoom').addEventListener('click', () => openFullImgViewer(previewIndex));
+
+    prevDlg.addEventListener('keydown', (e) => {
+      if (fullDlg.open || previewPhotos.length <= 1) return;
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const next = Math.max(0, previewIndex - 1);
+        updatePreviewSlideUI(next, { announce: true });
+        scrollTrackTo(prevTrack, next);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        const next = Math.min(previewPhotos.length - 1, previewIndex + 1);
+        updatePreviewSlideUI(next, { announce: true });
+        scrollTrackTo(prevTrack, next);
+      }
+    });
+
+    // Full-screen swipe viewer events
+    $('#btn-fullimg-close').addEventListener('click', () => fullDlg.close());
+    $('#btn-full-prev').addEventListener('click', () => {
+      const next = Math.max(0, fullImgIndex - 1);
+      updateFullImgUI(next, { announce: true });
+      scrollTrackTo(fullTrack, next);
+    });
+    $('#btn-full-next').addEventListener('click', () => {
+      const next = Math.min(previewPhotos.length - 1, fullImgIndex + 1);
+      updateFullImgUI(next, { announce: true });
+      scrollTrackTo(fullTrack, next);
+    });
+    fullDlg.addEventListener('keydown', (e) => {
+      if (previewPhotos.length <= 1) return;
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const next = Math.max(0, fullImgIndex - 1);
+        updateFullImgUI(next, { announce: true });
+        scrollTrackTo(fullTrack, next);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        const next = Math.min(previewPhotos.length - 1, fullImgIndex + 1);
+        updateFullImgUI(next, { announce: true });
+        scrollTrackTo(fullTrack, next);
+      }
+    });
+    fullDlg.addEventListener('close', () => {
+      if (prevDlg.open && previewPhotos.length) {
+        updatePreviewSlideUI(fullImgIndex, { announce: false });
+        scrollTrackTo(prevTrack, fullImgIndex, true);
+      }
+    });
+
     prevDlg.addEventListener('close', () => {
+      if (fullDlg.open) fullDlg.close();
       previewUrls.forEach((u) => URL.revokeObjectURL(u));
       previewUrls = [];
+      previewPhotos = [];
+      previewIndex = 0;
     });
     $('#btn-prev-x').addEventListener('click', () => prevDlg.close());
     $('#btn-prev-close').addEventListener('click', () => prevDlg.close());
@@ -2810,6 +3082,15 @@
       await openForEdit(sku, true, 3);
       const loc = activeShelfLabel();
       if (loc) showToast(`Opened existing item — tap sizes to add them on ${loc}!`, 4500);
+    });
+    $('#btn-prev-dup').addEventListener('click', async () => {
+      const sku = previewSku;
+      const fromInv = previewFromInventory;
+      prevDlg.close();
+      if (!sku) return;
+      const dupsDlg = $('#dlg-dups');
+      if (dupsDlg && dupsDlg.open) dupsDlg.close();
+      await duplicateProduct(sku, { fromSimilar: !fromInv });
     });
 
     // Top bar actions
@@ -3404,8 +3685,30 @@
       if (added) showToast(`Added ${added} photo${added === 1 ? '' : 's'} from gallery.`);
     });
 
-    // Lightbox actions
+    // Lightbox actions & swipe navigation (Capture Step 4)
     $('#btn-photo-close').addEventListener('click', closeLightbox);
+    $('#btn-lb-prev').addEventListener('click', () => stepLightbox(-1));
+    $('#btn-lb-next').addEventListener('click', () => stepLightbox(1));
+    let lbTouchX = null, lbTouchY = null;
+    $('#lightbox-wrap').addEventListener('touchstart', (e) => {
+      if (e.touches && e.touches.length === 1) {
+        lbTouchX = e.touches[0].clientX;
+        lbTouchY = e.touches[0].clientY;
+      }
+    }, { passive: true });
+    $('#lightbox-wrap').addEventListener('touchend', (e) => {
+      if (lbTouchX === null || !e.changedTouches || !e.changedTouches.length) return;
+      const dx = e.changedTouches[0].clientX - lbTouchX;
+      const dy = e.changedTouches[0].clientY - lbTouchY;
+      lbTouchX = null; lbTouchY = null;
+      if (Math.abs(dx) >= 42 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+        stepLightbox(dx < 0 ? 1 : -1);
+      }
+    }, { passive: true });
+    $('#dlg-photo').addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft') { e.preventDefault(); stepLightbox(-1); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); stepLightbox(1); }
+    });
     $('#btn-photo-free-bg').addEventListener('click', () => {
       if (!lightboxState) return;
       cleanSingleSlotFreeBg(lightboxState.slotId, true);
