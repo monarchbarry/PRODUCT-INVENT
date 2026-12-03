@@ -2,22 +2,50 @@
 // Lazy-loads @imgly/background-removal (isnet_quint8, ~40MB cached once by the browser)
 // so initial page load stays zero-overhead and subsequent cleanups work offline for $0.
 
+const PUBLIC_PATH = 'https://staticimgly.com/@imgly/background-removal-data/1.7.0/dist/';
+const CDN_URLS = [
+  'https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/+esm',
+  'https://esm.sh/@imgly/background-removal@1.7.0'
+];
+
 let bgLibPromise = null;
 
 async function getRemoveBackgroundFn() {
   if (!bgLibPromise) {
-    bgLibPromise = import('https://esm.sh/@imgly/background-removal@1.7.0')
-      .then((mod) => {
-        const fn = mod.removeBackground || mod.default;
-        if (typeof fn !== 'function') throw new Error('Background removal function not found');
-        return fn;
-      })
-      .catch((err) => {
-        bgLibPromise = null;
-        throw err;
-      });
+    bgLibPromise = (async () => {
+      let lastErr;
+      for (const url of CDN_URLS) {
+        try {
+          const mod = await import(url);
+          const fn = mod.removeBackground || mod.default;
+          if (typeof fn === 'function') return fn;
+        } catch (err) {
+          lastErr = err;
+          console.warn('FreeBG CDN failed:', url, err);
+        }
+      }
+      throw lastErr || new Error('Could not load free cutout library (check internet for first-time download).');
+    })().catch((err) => {
+      bgLibPromise = null;
+      throw err;
+    });
   }
   return bgLibPromise;
+}
+
+async function downscaleInput(blob, maxDim = 1024) {
+  const bm = await createImageBitmap(blob);
+  const scale = Math.min(1, maxDim / Math.max(bm.width, bm.height));
+  if (scale >= 0.99 && blob.type === 'image/jpeg') {
+    if (bm.close) bm.close();
+    return blob;
+  }
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(bm.width * scale));
+  c.height = Math.max(1, Math.round(bm.height * scale));
+  c.getContext('2d').drawImage(bm, 0, 0, c.width, c.height);
+  if (bm.close) bm.close();
+  return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('Input resize failed'))), 'image/jpeg', 0.9));
 }
 
 function findAlphaBounds(ctx, w, h) {
@@ -54,11 +82,9 @@ async function composeStudioCanvas(cutoutBlob, { bgHex = '#FFFFFF', maxWidth = 1
   canvas.height = maxHeight;
   const ctx = canvas.getContext('2d');
 
-  // Crisp studio backdrop
   ctx.fillStyle = bgHex;
   ctx.fillRect(0, 0, maxWidth, maxHeight);
 
-  // Fit trimmed product neatly with studio margin
   const innerW = maxWidth * (1 - padding * 2);
   const innerH = maxHeight * (1 - padding * 2);
   const scale = Math.min(innerW / b.w, innerH / b.h);
@@ -77,7 +103,6 @@ async function composeStudioCanvas(cutoutBlob, { bgHex = '#FFFFFF', maxWidth = 1
     ctx.restore();
   }
 
-  // Draw crisp foreground pass on top of soft shadow
   ctx.drawImage(tmp, b.x, b.y, b.w, b.h, dx, dy, drawW, drawH);
 
   return new Promise((res, rej) => {
@@ -90,11 +115,15 @@ async function cleanPhotoWhiteBg(sourceBlob, { style = 'white', onProgress = nul
     throw new Error('Free on-device White BG needs Chrome / Hosted PWA (https://stock-studio-monarch.web.app) or local_studio_cleaner.py on PC.');
   }
 
-  if (onProgress) onProgress('Loading free AI cutout model (cached after 1st run)…');
+  if (onProgress) onProgress('Loading free AI cutout engine…');
   const removeBackground = await getRemoveBackgroundFn();
+  const safeInput = await downscaleInput(sourceBlob, 1024);
 
-  const cutoutBlob = await removeBackground(sourceBlob, {
+  const cutoutBlob = await removeBackground(safeInput, {
+    publicPath: PUBLIC_PATH,
     model: 'isnet_quint8',
+    device: 'cpu',
+    proxyToWorker: false,
     output: { format: 'image/png', quality: 0.9 },
     progress: (key, current, total) => {
       if (!onProgress || !total) return;
@@ -102,12 +131,12 @@ async function cleanPhotoWhiteBg(sourceBlob, { style = 'white', onProgress = nul
       if (String(key).includes('fetch')) {
         onProgress(`Downloading free AI model (${pct}%)…`);
       } else {
-        onProgress(`Cutting out background (${pct}%)…`);
+        onProgress(`Removing background (${pct}%)…`);
       }
     }
   });
 
-  if (onProgress) onProgress('Composing clean white studio shot…');
+  if (onProgress) onProgress('Composing white studio shot…');
   const bgHex = style === 'boutique' ? '#F5F4F0' : '#FFFFFF';
   return composeStudioCanvas(cutoutBlob, { bgHex });
 }

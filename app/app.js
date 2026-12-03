@@ -1059,8 +1059,17 @@
 
   async function cleanSingleSlotFreeBg(slotId, reopenLightbox = false) {
     if (freeBgBusy || aiBusy) return;
+    const setLbStatus = (msg, isErr = false) => {
+      const el = $('#lightbox-status');
+      if (!el) return;
+      el.hidden = !msg;
+      el.textContent = msg || '';
+      el.style.color = isErr ? 'var(--danger)' : '';
+    };
     if (!window.StockFreeBg) {
-      return showToast('Free on-device White BG needs the hosted PWA (https://stock-studio-monarch.web.app) or local_studio_cleaner.py on PC.', 5000);
+      const m = 'Free on-device White BG needs the hosted PWA (https://stock-studio-monarch.web.app) or local_studio_cleaner.py on PC.';
+      setLbStatus(m, true);
+      return showToast(m, 5000);
     }
     const v = V();
     const blob = v.photos[slotId];
@@ -1069,15 +1078,17 @@
     freeBgBusy = true;
     const lbl = slotLabel(cur.type, slotId);
     updateFreeBgBarState(`Cleaning ${lbl}…`);
+    setLbStatus(`Starting free cutout for ${lbl}…`);
     const lbBtn = $('#btn-photo-free-bg');
-    if (lbBtn) { lbBtn.disabled = true; lbBtn.textContent = '✂️ Cleaning…'; }
+    if (lbBtn) { lbBtn.disabled = true; lbBtn.textContent = '✂️ Working…'; }
 
     try {
       const cleaned = await window.StockFreeBg.cleanPhoto(blob, {
         style: settings.aiStyle || 'white',
         onProgress: (msg) => {
           updateFreeBgBarState(`${lbl}: ${msg}`);
-          if (lbBtn) lbBtn.textContent = `✂️ ${msg.slice(0, 28)}`;
+          setLbStatus(msg);
+          if (lbBtn) lbBtn.textContent = `✂️ ${msg.slice(0, 26)}`;
         }
       });
       v.photos[slotId] = cleaned;
@@ -1086,21 +1097,30 @@
       v.thumbDataUrl = '';
       renderCapture();
       markDirty();
-      if (reopenLightbox) openLightbox(slotId);
+      if (reopenLightbox) {
+        openLightbox(slotId);
+        setLbStatus('✓ Cleaned onto white studio background!');
+      }
       showToast(`✂️ Cleaned "${lbl}" onto white studio background!`);
     } catch (err) {
-      showToast((err && err.message) || 'Could not remove background.', 6000);
+      console.error('Free White BG error:', err);
+      const errMsg = (err && err.message) || 'Could not remove background.';
+      updateFreeBgBarState(`Error: ${errMsg}`);
+      setLbStatus(`Error: ${errMsg}`, true);
+      showToast(errMsg, 6000);
     } finally {
       freeBgBusy = false;
       if (lbBtn) { lbBtn.disabled = false; lbBtn.textContent = '✂️ White BG'; }
-      updateFreeBgBarState();
+      if (!$('#free-bg-status').textContent.startsWith('Error:')) updateFreeBgBarState();
     }
   }
 
   async function cleanAllSlotsFreeBg() {
     if (freeBgBusy || aiBusy) return;
     if (!window.StockFreeBg) {
-      return showToast('Free on-device White BG needs the hosted PWA (https://stock-studio-monarch.web.app) or local_studio_cleaner.py on PC.', 5000);
+      const m = 'Free on-device White BG needs the hosted PWA (https://stock-studio-monarch.web.app) or local_studio_cleaner.py on PC.';
+      updateFreeBgBarState(`Error: ${m}`);
+      return showToast(m, 5000);
     }
     const v = V();
     const keys = Object.keys(v.photos || {}).filter((k) => v.photos[k]);
@@ -1126,10 +1146,13 @@
       }
       showToast(`✂️ Cleaned ${done} photo${done === 1 ? '' : 's'} onto white studio background!`);
     } catch (err) {
-      showToast((err && err.message) || 'Background cleanup failed.', 6000);
+      console.error('Free White BG batch error:', err);
+      const errMsg = (err && err.message) || 'Background cleanup failed.';
+      updateFreeBgBarState(`Error: ${errMsg}`);
+      showToast(errMsg, 6000);
     } finally {
       freeBgBusy = false;
-      updateFreeBgBarState();
+      if (!$('#free-bg-status').textContent.startsWith('Error:')) updateFreeBgBarState();
     }
   }
 
@@ -1648,6 +1671,8 @@
     lightboxState = { slotId, url };
     $('#dlg-photo-title').textContent = `${slotLabel(cur.type, slotId)} Photo`;
     $('#lightbox-img').src = url;
+    const lst = $('#lightbox-status');
+    if (lst) { lst.hidden = true; lst.textContent = ''; lst.style.color = ''; }
     $('#dlg-photo').showModal();
   }
 
