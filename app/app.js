@@ -413,10 +413,13 @@
   const mem = new Map();
   let cur = blankDraft('shoes');
   let activeTab = 'capture';
+  let captureStep = 1;
   let invTypeFilter = '';
   let matchTypeFilter = '';
   let blitzState = { on: false, shelf: '', row: '', spot: '' };
   let slotUrls = [];
+  let previewUrls = [];
+  let previewSku = null;
 
   function loadBlitzState() {
     try {
@@ -841,8 +844,144 @@
     }).join('');
   }
 
+  function setCaptureStep(step, { focus = false } = {}) {
+    const target = Math.max(1, Math.min(4, Number(step) || 1));
+    if (target > 1 && !cur.name.trim() && !cur.orig) {
+      captureStep = 1;
+      renderStepBar();
+      $('#f-name').focus();
+      showToast('Enter the product name first.');
+      return false;
+    }
+    captureStep = target;
+    renderStepBar();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (focus && target === 1) setTimeout(() => $('#f-name')?.focus(), 60);
+    return true;
+  }
+
+  function renderStepBar() {
+    document.querySelectorAll('.wizard-pane[data-pane]').forEach((pane) => {
+      pane.hidden = Number(pane.dataset.pane) !== captureStep;
+    });
+    document.querySelectorAll('#wizard-steps [data-wstep]').forEach((pill) => {
+      const n = Number(pill.dataset.wstep);
+      pill.classList.toggle('on', n === captureStep);
+      pill.classList.toggle('done', n < captureStep && (n > 1 || Boolean(cur.name.trim())));
+      pill.setAttribute('aria-current', n === captureStep ? 'step' : 'false');
+    });
+  }
+
+  function renderNameMatches() {
+    const box = $('#name-match-box');
+    const emptyHint = $('#name-match-empty');
+    const q = cur.name.trim().toLowerCase();
+    const tokens = q.split(/\s+/).filter((t) => t.length >= 2);
+    if (!tokens.length) {
+      box.hidden = true;
+      emptyHint.hidden = false;
+      emptyHint.textContent = mem.size
+        ? `Start typing the product name above — I'll check your ${mem.size} saved item${mem.size === 1 ? '' : 's'} & show photos before you create a duplicate.`
+        : 'Type the product name above and tap Continue to Details.';
+      return;
+    }
+
+    const matches = [...mem.values()]
+      .filter((p) => {
+        if (p.sku === cur.orig) return false;
+        const hay = [p.name, p.brand, p.sku, p.category].join(' ').toLowerCase();
+        return tokens.every((tk) => hay.includes(tk)) || hay.includes(q);
+      })
+      .sort((a, b) => (b.ts || 0) - (a.ts || 0))
+      .slice(0, 12);
+
+    if (!matches.length) {
+      box.hidden = true;
+      emptyHint.hidden = false;
+      emptyHint.textContent = `✓ No existing products match "${cur.name.trim()}" — safe to continue as a new product!`;
+      return;
+    }
+
+    emptyHint.hidden = true;
+    box.hidden = false;
+    $('#name-match-title').textContent = `⚠ ${matches.length} existing match${matches.length === 1 ? '' : 'es'} — tap a photo to check`;
+    $('#name-match-grid').innerHTML = matches.map((p) => {
+      const u = thumbFor(p);
+      const t = typeOf(p.type);
+      const qty = productUnits(p);
+      const phCount = allPhotosOf(p).length;
+      const loc = p.location || ((p.variants || []).find((v) => v.location)?.location) || '';
+      return `<button type="button" class="match-card" data-prev-sku="${esc(p.sku)}">
+        <div class="match-img">${u ? `<img class="match-img" src="${u}" alt="" loading="lazy">` : t.icon}</div>
+        <div class="match-meta">
+          <strong>${esc(p.name)}</strong>
+          <span>${qty} ${qty === 1 ? t.unit : t.units} · 📷${phCount}${loc ? ' · ' + esc(loc) : ''}</span>
+        </div>
+      </button>`;
+    }).join('');
+  }
+
+  function openProductPreview(sku, { fromInventory = false } = {}) {
+    const p = mem.get(sku);
+    if (!p) return;
+    previewUrls.forEach((u) => URL.revokeObjectURL(u));
+    previewUrls = [];
+    previewSku = sku;
+
+    const t = typeOf(p.type);
+    const qty = productUnits(p);
+    $('#dlg-prev-title').textContent = p.name;
+    const meta = [p.sku, p.category || t.label, p.brand, p.price ? formatMoney(p.price) : ''].filter(Boolean).join(' · ');
+    $('#dlg-prev-meta').textContent = meta;
+
+    const photos = [];
+    for (const v of (p.variants || [])) {
+      for (const slotId of slotOrderFor(p, v)) {
+        if (v.photos && v.photos[slotId]) {
+          const u = URL.createObjectURL(v.photos[slotId]);
+          previewUrls.push(u);
+          const lbl = [v.color, slotLabel(p.type, slotId)].filter(Boolean).join(' · ');
+          photos.push({ url: u, label: lbl });
+        }
+      }
+    }
+
+    const gal = $('#prev-gallery');
+    if (photos.length) {
+      gal.innerHTML = photos.map((ph) => `
+        <div class="prev-photo-card">
+          <img src="${ph.url}" alt="${esc(ph.label)}">
+          <span class="prev-photo-lbl">${esc(ph.label)}</span>
+        </div>`).join('');
+    } else {
+      gal.innerHTML = `<p class="mut" style="grid-column:1/-1;text-align:center;padding:18px 8px">No photos saved for this product yet.</p>`;
+    }
+
+    const lines = (p.variants || []).map((v) => {
+      const vName = v.color || 'Default';
+      if (p.sizeMode === 'onesize') {
+        const loc = v.location || p.location || '';
+        return `<strong>${esc(vName)}:</strong> ${variantUnits(v, 'onesize')} ${t.units}${loc ? ` (📍 ${esc(loc)})` : ''}`;
+      }
+      const szText = (v.sizes || []).map((s) => `${esc(s.size)}×${s.qty}${s.location ? ` [${esc(s.location)}]` : ''}`).join(', ') || 'No sizes';
+      const baseLoc = v.location || p.location || '';
+      return `<strong>${esc(vName)}:</strong> ${szText}${baseLoc ? ` · 📍 ${esc(baseLoc)}` : ''}`;
+    });
+    $('#prev-stock').innerHTML = `<div><strong>Total:</strong> ${qty} ${qty === 1 ? t.unit : t.units}</div>` + lines.map((l) => `<div>${l}</div>`).join('');
+
+    $('#btn-prev-open').textContent = fromInventory
+      ? '✎ Edit / Update Stock'
+      : '✓ Yes, Same Product — Add Stock / Edit';
+    $('#btn-prev-close').textContent = fromInventory
+      ? 'Close'
+      : '✕ Different Product — Continue Creating New';
+
+    $('#dlg-prod-preview').showModal();
+  }
+
   function renderCapture() {
     renderBlitzBar();
+    renderStepBar();
     const t = typeOf(cur.type);
     const v = V();
 
@@ -889,6 +1028,7 @@
     $('#f-material').value = cur.material;
     $('#f-condition').value = cur.condition;
     $('#f-notes').value = cur.notes;
+    renderNameMatches();
     renderSkuDuplicateWarning();
     renderMargin();
 
@@ -1552,7 +1692,7 @@
         return `<button type="button" class="tag tag-shelf" data-filter-shelf="${esc(s.toLowerCase())}" title="Filter by shelf ${esc(s)}">📍 ${esc(s)}${esc(suffix)}</button>`;
       }).join('');
       return `<article class="inv-card" data-sku="${esc(p.sku)}">
-        <div class="inv-thumb" data-edit="${esc(p.sku)}">${u ? `<img class="inv-thumb" src="${u}" alt="" loading="lazy" decoding="async">` : t.icon}</div>
+        <div class="inv-thumb" data-prev-sku="${esc(p.sku)}" title="Preview product photos">${u ? `<img class="inv-thumb" src="${u}" alt="" loading="lazy" decoding="async">` : t.icon}</div>
         <div class="inv-body" data-edit="${esc(p.sku)}">
           <div class="inv-top">
             <span class="inv-name">${esc(p.name)}</span>
@@ -1575,7 +1715,7 @@
   }
 
   /* ==================== EDIT / CLONE FLOWS ==================== */
-  async function openForEdit(sku, force = false) {
+  async function openForEdit(sku, force = false, startStep = 2) {
     const p = mem.get(sku);
     if (!p) return;
     if (!force && hasDraftData(cur) && !await confirmDialog('Replace the unsaved draft you are working on?', { title: 'Replace Draft', okText: 'Replace' })) {
@@ -1606,6 +1746,9 @@
         qty: v.qty != null ? v.qty : 1,
         sizes: v.sizes.map((s) => ({ ...s })),
         photos: { ...v.photos },
+        photoUrls: v.photoUrls ? { ...v.photoUrls } : {},
+        photoDocIds: v.photoDocIds ? { ...v.photoDocIds } : {},
+        thumbDataUrl: v.thumbDataUrl || '',
         aiSlots: Array.isArray(v.aiSlots) ? [...v.aiSlots] : []
       })),
       vi: 0,
@@ -1614,6 +1757,7 @@
     if (cur.gender || cur.material || cur.condition || cur.notes) {
       $('#more-details').open = true;
     }
+    captureStep = startStep;
     setTab('capture');
     renderCapture();
     markDirty();
@@ -1654,6 +1798,7 @@
       vi: 0,
       orig: null
     };
+    captureStep = 1;
     setTab('capture');
     renderCapture();
     markDirty();
@@ -2189,14 +2334,50 @@
       matchTypeFilter = btn.dataset.mtype;
       renderMatchGrid();
     });
-    $('#match-grid').addEventListener('click', async (e) => {
+    $('#match-grid').addEventListener('click', (e) => {
       const card = e.target.closest('[data-match-sku]');
       if (!card) return;
       const sku = card.dataset.matchSku;
       $('#dlg-match').close();
-      await openForEdit(sku);
+      openProductPreview(sku);
+    });
+
+    // 4-Step Capture Wizard Navigation & Live Name Preview
+    $('#wizard-steps').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-wstep]');
+      if (!btn) return;
+      setCaptureStep(Number(btn.dataset.wstep));
+    });
+    $('#btn-step1-next').addEventListener('click', () => setCaptureStep(2));
+    $('#btn-step2-back').addEventListener('click', () => setCaptureStep(1));
+    $('#btn-step2-next').addEventListener('click', () => setCaptureStep(3));
+    $('#btn-step3-back').addEventListener('click', () => setCaptureStep(2));
+    $('#btn-step3-next').addEventListener('click', () => setCaptureStep(4));
+    $('#btn-step4-back').addEventListener('click', () => setCaptureStep(3));
+    $('#btn-clear-s1').addEventListener('click', () => $('#btn-clear').click());
+
+    $('#name-match-grid').addEventListener('click', (e) => {
+      const card = e.target.closest('[data-prev-sku]');
+      if (card) openProductPreview(card.dataset.prevSku);
+    });
+    $('#btn-show-all-matches').addEventListener('click', () => $('#btn-match-photo').click());
+
+    // Product Multi-Photo Preview Modal events
+    const prevDlg = $('#dlg-prod-preview');
+    prevDlg.addEventListener('close', () => {
+      previewUrls.forEach((u) => URL.revokeObjectURL(u));
+      previewUrls = [];
+    });
+    $('#btn-prev-x').addEventListener('click', () => prevDlg.close());
+    $('#btn-prev-close').addEventListener('click', () => prevDlg.close());
+    $('#btn-prev-open').addEventListener('click', async () => {
+      const sku = previewSku;
+      prevDlg.close();
+      if (!sku) return;
+      // Jump straight to Step 3 (Stock & Sizes) so adding stock on the current shelf takes 2 taps!
+      await openForEdit(sku, true, 3);
       const loc = activeShelfLabel();
-      if (loc) showToast(`Opened existing item — add stock or set variant shelf to ${loc}!`, 4500);
+      if (loc) showToast(`Opened existing item — tap sizes to add them on ${loc}!`, 4500);
     });
 
     // Top bar actions
@@ -2425,10 +2606,14 @@
     for (const [sel, key] of fieldMap) {
       $(sel).addEventListener('input', (e) => {
         cur[key] = e.target.value;
-        if (key === 'name' && !cur.skuManual && !cur.orig) {
-          cur.sku = cur.name.trim() ? nextAutoSku(cur.type, null, cur.name) : '';
-          $('#f-sku').value = cur.sku;
-          renderSkuDuplicateWarning();
+        if (key === 'name') {
+          if (!cur.skuManual && !cur.orig) {
+            cur.sku = cur.name.trim() ? nextAutoSku(cur.type, null, cur.name) : '';
+            $('#f-sku').value = cur.sku;
+            renderSkuDuplicateWarning();
+          }
+          renderNameMatches();
+          renderStepBar();
         }
         if (key === 'price' || key === 'costPrice') renderMargin();
         if (key === 'category') {
@@ -2442,10 +2627,10 @@
     }
     $('#btn-open-dup').addEventListener('click', () => {
       const dupSku = $('#sku-dup-warn').dataset.dupSku;
-      if (dupSku) openForEdit(dupSku);
+      if (dupSku) openProductPreview(dupSku);
     });
     $('#f-name').addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); $('#f-category').focus(); }
+      if (e.key === 'Enter') { e.preventDefault(); setCaptureStep(2); }
     });
 
     $('#f-sku').addEventListener('input', (e) => {
@@ -2801,6 +2986,9 @@
       )) return;
       const keepType = cur.type;
       cur = blankDraft(keepType);
+      const stickyLoc = activeShelfLabel();
+      if (stickyLoc) cur.location = stickyLoc;
+      captureStep = 1;
       $('#more-details').open = false;
       renderCapture();
       await saveDraft();
@@ -2809,7 +2997,7 @@
     $('#btn-save').addEventListener('click', async () => {
       const name = cur.name.trim();
       if (!name) {
-        $('#f-name').focus();
+        setCaptureStep(1, { focus: true });
         return showToast('Product name is required so items stay identifiable even if moved.');
       }
 
@@ -2827,8 +3015,9 @@
           { title: 'SKU Already Exists', okText: 'Open Existing' }
         );
         if (openExisting) {
-          return openForEdit(dupBySku.sku, true);
+          return openForEdit(dupBySku.sku, true, 3);
         }
+        setCaptureStep(2);
         $('#f-sku').focus();
         $('#f-sku').select();
         return;
@@ -2840,6 +3029,7 @@
         const emptyIdx = colorNames.findIndex((n) => !n);
         if (emptyIdx >= 0) {
           cur.vi = emptyIdx;
+          captureStep = 2;
           renderCapture();
           $('#f-color').focus();
           return showToast('Give every colour/style variant a name.');
@@ -2848,6 +3038,7 @@
       const dupIdx = colorNames.findIndex((n, i) => colorNames.indexOf(n) !== i);
       if (dupIdx >= 0) {
         cur.vi = dupIdx;
+        captureStep = 2;
         renderCapture();
         $('#f-color').focus();
         return showToast('Two variants have the same name.');
@@ -2906,11 +3097,13 @@
       cur = blankDraft(keepType);
       const stickyLoc = activeShelfLabel();
       if (stickyLoc) cur.location = stickyLoc;
+      captureStep = 1;
       $('#more-details').open = false;
       renderCapture();
       await saveDraft();
       window.scrollTo({ top: 0, behavior: 'smooth' });
       showToast(`${wasEdit ? 'Updated' : 'Saved'} "${rec.name}" (${rec.sku})`);
+      setTimeout(() => $('#f-name')?.focus(), 100);
     });
 
     // Inventory tab controls
@@ -2944,6 +3137,12 @@
     });
 
     $('#inv-list').addEventListener('click', async (e) => {
+      const prevBtn = e.target.closest('[data-prev-sku]');
+      if (prevBtn) {
+        e.stopPropagation();
+        openProductPreview(prevBtn.dataset.prevSku, { fromInventory: true });
+        return;
+      }
       const shelfBtn = e.target.closest('[data-filter-shelf]');
       if (shelfBtn) {
         e.stopPropagation();

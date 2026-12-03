@@ -76,7 +76,7 @@
             <span class="tag tag-stock" id="active-loc-badge" hidden></span>
           </div>
           <div class="blitz-head-btns">
-            <button type="button" class="btn-sm" id="btn-match-photo" title="Visually check if you already snapped this item">🖼️ Match</button>
+            <button type="button" class="btn-sm" id="btn-match-photo" title="Browse all saved product photos">🖼️ All</button>
             <button type="button" class="btn-sm blitz-toggle" id="btn-blitz-toggle" aria-pressed="false">⚡ Blitz</button>
           </div>
         </div>
@@ -86,214 +86,261 @@
         <p class="mut small-hint" id="blitz-hint" style="margin:2px 0 0">Tap a shelf &amp; row — it stays locked after Save &amp; Next so you don't retype it.</p>
       </div>
 
-      <!-- Product Type Selector -->
-      <div class="card">
-        <div class="sec-head">
-          <h2>1. Product Type</h2>
-          <span class="mut" id="draft-badge">Auto-saved draft</span>
+      <!-- 4-Step Capture Progress Bar -->
+      <nav class="stepbar" id="wizard-steps" aria-label="Capture steps">
+        <button type="button" class="step-pill on" data-wstep="1"><span>1</span> Name</button>
+        <button type="button" class="step-pill" data-wstep="2"><span>2</span> Details</button>
+        <button type="button" class="step-pill" data-wstep="3"><span>3</span> Stock</button>
+        <button type="button" class="step-pill" data-wstep="4"><span>4</span> Photos</button>
+      </nav>
+
+      <!-- ==================== STEP 1: PRODUCT NAME & EXISTING CHECK ==================== -->
+      <div class="wizard-pane" id="step-1" data-pane="1">
+        <div class="card">
+          <div class="sec-head">
+            <h2>Step 1 · Product Name</h2>
+            <span class="mut" id="draft-badge">Auto-saved draft</span>
+          </div>
+          <div class="field">
+            <label for="f-name" id="lbl-name">Product name <span class="req">*</span></label>
+            <input id="f-name" placeholder="Type product name first, e.g. Air Max 90, Silk Tie…" autocomplete="off" enterkeyhint="next">
+          </div>
+
+          <!-- Live Existing Products Match & Image Preview Strip -->
+          <div class="name-match-box" id="name-match-box" hidden>
+            <div class="sec-head" style="margin-bottom:6px">
+              <span class="match-banner-lbl" id="name-match-title">Existing products found — tap a photo to check</span>
+              <button type="button" class="btn-link-ac" id="btn-show-all-matches">Browse all</button>
+            </div>
+            <div class="match-grid match-grid-inline" id="name-match-grid"></div>
+          </div>
+          <p class="mut small-hint" id="name-match-empty" style="margin:6px 0 0">Start typing the product name above — any similar saved items &amp; photos will appear here so you can check before creating a new one.</p>
         </div>
-        <div class="type-grid" id="type-grid" role="radiogroup" aria-label="Product type"></div>
+
+        <div class="step-nav">
+          <button type="button" class="btn btn-lg" id="btn-clear-s1">Clear</button>
+          <button type="button" class="btn btn-primary btn-lg" id="btn-step1-next" style="flex:1">Continue to Details →</button>
+        </div>
       </div>
 
-      <!-- Core Details -->
-      <div class="card" id="card-details">
-        <h2>2. Product Details</h2>
-        <div class="field">
-          <label for="f-name" id="lbl-name">Product name <span class="req">*</span></label>
-          <input id="f-name" placeholder="e.g. Air Max 90, Silk Jacquard Tie, Braided Leather Belt" autocomplete="off" enterkeyhint="next">
+      <!-- ==================== STEP 2: TYPE, DETAILS & VARIANTS ==================== -->
+      <div class="wizard-pane" id="step-2" data-pane="2" hidden>
+        <!-- Product Type Selector -->
+        <div class="card">
+          <h2>Step 2 · Product Type</h2>
+          <div class="type-grid" id="type-grid" role="radiogroup" aria-label="Product type"></div>
         </div>
 
-        <div class="field blitz-hide">
-          <div class="lbl-row">
-            <label for="f-category">Category</label>
-            <button type="button" class="btn-link-ac" id="btn-add-cat">＋ Add category</button>
-          </div>
-          <div class="cat-chips" id="cat-chips"></div>
-          <div class="grid-2" style="margin-bottom:0">
-            <input id="f-category" list="dl-cats" placeholder="Pick above or type new" autocomplete="off" aria-label="Category">
-            <input id="f-brand" list="dl-brands" placeholder="Brand" autocomplete="off" aria-label="Brand">
-          </div>
-        </div>
-
-        <div class="grid-2">
-          <div class="field">
-            <label for="f-price">Selling price</label>
-            <input id="f-price" placeholder="0.00" inputmode="decimal" autocomplete="off">
-          </div>
+        <!-- Core Details -->
+        <div class="card" id="card-details">
+          <h2>Product Details</h2>
           <div class="field blitz-hide">
-            <label for="f-cost">Cost price</label>
-            <input id="f-cost" placeholder="0.00" inputmode="decimal" autocomplete="off">
-          </div>
-        </div>
-        <div class="margin-pill blitz-hide" id="margin-pill" hidden></div>
-
-        <div class="grid-2 blitz-hide">
-          <div class="field">
-            <label for="f-sku">SKU (enter existing or auto from name)</label>
-            <div class="input-group">
-              <input id="f-sku" placeholder="Auto from product name" autocomplete="off">
-              <button type="button" class="btn-icon-in" id="btn-gen-sku" title="Auto-form SKU from product name" aria-label="Auto-form SKU from product name">↻</button>
+            <div class="lbl-row">
+              <label for="f-category">Category</label>
+              <button type="button" class="btn-link-ac" id="btn-add-cat">＋ Add category</button>
+            </div>
+            <div class="cat-chips" id="cat-chips"></div>
+            <div class="grid-2" style="margin-bottom:0">
+              <input id="f-category" list="dl-cats" placeholder="Pick above or type new" autocomplete="off" aria-label="Category">
+              <input id="f-brand" list="dl-brands" placeholder="Brand" autocomplete="off" aria-label="Brand">
             </div>
           </div>
-          <div class="field">
-            <label for="f-location">Shelf / location</label>
-            <input id="f-location" list="dl-locs" placeholder="e.g. Left 1 · R3" autocomplete="off">
+
+          <div class="grid-2">
+            <div class="field">
+              <label for="f-price">Selling price</label>
+              <input id="f-price" placeholder="0.00" inputmode="decimal" autocomplete="off">
+            </div>
+            <div class="field blitz-hide">
+              <label for="f-cost">Cost price</label>
+              <input id="f-cost" placeholder="0.00" inputmode="decimal" autocomplete="off">
+            </div>
           </div>
-        </div>
-        <div class="dup-warn" id="sku-dup-warn" hidden role="status" style="margin-top:-4px;margin-bottom:10px">
-          <span id="sku-dup-text"></span>
-          <button type="button" class="btn-sm" id="btn-open-dup">Open existing</button>
+          <div class="margin-pill blitz-hide" id="margin-pill" hidden></div>
+
+          <div class="grid-2 blitz-hide">
+            <div class="field">
+              <label for="f-sku">SKU (enter existing or auto from name)</label>
+              <div class="input-group">
+                <input id="f-sku" placeholder="Auto from product name" autocomplete="off">
+                <button type="button" class="btn-icon-in" id="btn-gen-sku" title="Auto-form SKU from product name" aria-label="Auto-form SKU from product name">↻</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="f-location">Shelf / location</label>
+              <input id="f-location" list="dl-locs" placeholder="e.g. Left 1 · R3" autocomplete="off">
+            </div>
+          </div>
+          <div class="dup-warn" id="sku-dup-warn" hidden role="status" style="margin-top:-4px;margin-bottom:10px">
+            <span id="sku-dup-text"></span>
+            <button type="button" class="btn-sm" id="btn-open-dup">Open existing</button>
+          </div>
+
+          <div class="field blitz-hide">
+            <label for="f-barcode">Barcode / UPC / EAN</label>
+            <div class="row-inline">
+              <input id="f-barcode" placeholder="Optional barcode" autocomplete="off">
+              <label class="btn" id="lbl-scan">
+                📷 Scan
+                <input type="file" id="in-scan" accept="image/*" capture="environment" hidden>
+              </label>
+            </div>
+          </div>
+
+          <details class="more-details blitz-hide" id="more-details">
+            <summary>More details (Gender, Material, Condition, Notes)</summary>
+            <div class="more-body">
+              <div class="field">
+                <label>Gender</label>
+                <div class="chips" id="gender-chips"></div>
+              </div>
+              <div class="grid-2">
+                <div class="field">
+                  <label for="f-material">Material</label>
+                  <input id="f-material" list="dl-materials" placeholder="e.g. Leather, Silk, Steel" autocomplete="off">
+                </div>
+                <div class="field">
+                  <label for="f-condition">Condition</label>
+                  <select id="f-condition">
+                    <option value="">Not specified</option>
+                    <option value="New with box/tag">New with box / tag</option>
+                    <option value="New without box">New without box</option>
+                    <option value="Pre-owned">Pre-owned</option>
+                    <option value="Display / Sample">Display / Sample</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field">
+                <label for="f-notes">Notes / Description</label>
+                <textarea id="f-notes" rows="2" placeholder="Measurements, buckle finish, defects, supplier, WooCommerce description…"></textarea>
+              </div>
+            </div>
+          </details>
+
+          <datalist id="dl-cats"></datalist>
+          <datalist id="dl-brands"></datalist>
+          <datalist id="dl-locs"></datalist>
+          <datalist id="dl-materials"></datalist>
         </div>
 
-        <div class="field blitz-hide">
-          <label for="f-barcode">Barcode / UPC / EAN</label>
+        <!-- Colours / Styles (Variants) -->
+        <div class="card">
+          <div class="sec-head">
+            <h2>Colour / Style Variants</h2>
+            <button type="button" class="btn-link" id="btn-rm-var" hidden>Remove variant</button>
+          </div>
+          <div class="chips" id="var-chips"></div>
           <div class="row-inline">
-            <input id="f-barcode" placeholder="Optional barcode" autocomplete="off">
-            <label class="btn" id="lbl-scan">
-              📷 Scan
-              <input type="file" id="in-scan" accept="image/*" capture="environment" hidden>
+            <input id="f-color" placeholder="Colour or style, e.g. Black, Navy Striped, Gold" autocomplete="off">
+            <button type="button" class="btn" id="btn-add-var">＋ Variant</button>
+          </div>
+          <div class="field" style="margin-top:8px">
+            <label for="f-var-location">Variant shelf / location (optional — overrides default shelf)</label>
+            <input id="f-var-location" list="dl-locs" placeholder="Same as product shelf, or e.g. Rack B4" autocomplete="off">
+          </div>
+        </div>
+
+        <div class="step-nav">
+          <button type="button" class="btn btn-lg" id="btn-step2-back">← Back</button>
+          <button type="button" class="btn btn-primary btn-lg" id="btn-step2-next" style="flex:1">Next: Stock &amp; Sizes →</button>
+        </div>
+      </div>
+
+      <!-- ==================== STEP 3: STOCK & SIZES ==================== -->
+      <div class="wizard-pane" id="step-3" data-pane="3" hidden>
+        <div class="card">
+          <div class="sec-head">
+            <h2>Step 3 · Stock &amp; Sizes <span class="sub-tag" id="lbl-stock-for"></span></h2>
+            <div class="seg" role="group" aria-label="Sizing mode">
+              <button type="button" class="seg-btn" id="mode-onesize" data-mode="onesize">One Size</button>
+              <button type="button" class="seg-btn" id="mode-sized" data-mode="sized">Sized</button>
+            </div>
+          </div>
+
+          <!-- One Size Mode -->
+          <div id="box-onesize" hidden>
+            <div class="onesize-row">
+              <div>
+                <div class="onesize-title">Quantity in stock</div>
+                <div class="mut" id="onesize-unit-hint">Counted in pieces</div>
+              </div>
+              <div class="stepper">
+                <button type="button" class="step-btn" id="os-minus" aria-label="Decrease quantity">−</button>
+                <input id="os-qty" class="step-val" type="number" min="0" inputmode="numeric" value="1" aria-label="Quantity">
+                <button type="button" class="step-btn" id="os-plus" aria-label="Increase quantity">+</button>
+              </div>
+            </div>
+            <div class="quick-qty-bar">
+              <button type="button" class="chip-mini" data-os-add="1">+1</button>
+              <button type="button" class="chip-mini" data-os-add="2">+2</button>
+              <button type="button" class="chip-mini" data-os-add="5">+5</button>
+              <button type="button" class="chip-mini" data-os-add="10">+10</button>
+            </div>
+          </div>
+
+          <!-- Sized Mode -->
+          <div id="box-sized" hidden>
+            <div class="preset-bar">
+              <div class="chips" id="preset-tabs"></div>
+            </div>
+            <p class="mut small-hint">Tap a size to add +1 to stock (tagged with your active shelf/row above):</p>
+            <div class="size-grid" id="size-grid"></div>
+
+            <div class="divider-label">Custom size</div>
+            <div class="row-inline">
+              <input id="f-custom-size" placeholder="Size (e.g. 42.5, 95cm, XL)" enterkeyhint="done" style="flex:1 1 110px">
+              <button type="button" class="btn-sq" id="cs-minus" aria-label="Less">−</button>
+              <input id="f-custom-qty" class="qty-in" inputmode="numeric" value="1" aria-label="Quantity">
+              <button type="button" class="btn-sq" id="cs-plus" aria-label="More">+</button>
+              <button type="button" class="btn btn-primary" id="btn-add-size">Add</button>
+            </div>
+
+            <div class="selected-sizes" id="selected-sizes"></div>
+            <button type="button" class="btn btn-full" id="btn-copy-sizes" hidden style="margin-top:8px">Copy sizes from another variant</button>
+          </div>
+        </div>
+
+        <div class="step-nav">
+          <button type="button" class="btn btn-lg" id="btn-step3-back">← Back</button>
+          <button type="button" class="btn btn-primary btn-lg" id="btn-step3-next" style="flex:1">Next: Photos →</button>
+        </div>
+      </div>
+
+      <!-- ==================== STEP 4: PHOTOS & SAVE ==================== -->
+      <div class="wizard-pane" id="step-4" data-pane="4" hidden>
+        <div class="card" id="card-photos">
+          <div class="sec-head">
+            <h2>Step 4 · Photos <span class="sub-tag" id="lbl-photo-for"></span></h2>
+            <label class="btn-sm" id="lbl-gallery-extra">
+              🖼️ From Gallery
+              <input type="file" id="in-gallery-extra" accept="image/*" multiple hidden>
             </label>
           </div>
-        </div>
-
-        <details class="more-details blitz-hide" id="more-details">
-          <summary>More details (Gender, Material, Condition, Notes)</summary>
-          <div class="more-body">
-            <div class="field">
-              <label>Gender</label>
-              <div class="chips" id="gender-chips"></div>
+          <p class="mut small-hint" id="photo-hint">Snap Side, Top, Sole (or 1 clear photo) — clean backgrounds free below, or use AI.</p>
+          <div class="photo-grid" id="photo-grid"></div>
+          <div class="free-bg-bar" id="free-bg-bar">
+            <button type="button" class="btn btn-free-bg btn-full" id="btn-free-bg-all">✂️ Free White BG (Clean All Photos · $0)</button>
+            <p class="mut small-hint" id="free-bg-status" style="margin:6px 0 0;text-align:center">100% free &amp; unlimited on-device studio cutout (no API key needed).</p>
+          </div>
+          <div class="ai-bar blitz-hide" id="ai-bar">
+            <div class="ai-bar-head">
+              <span>✨ AI Photo Studio</span>
+              <span class="mut" id="ai-status">Snap 1 photo to enable</span>
             </div>
-            <div class="grid-2">
-              <div class="field">
-                <label for="f-material">Material</label>
-                <input id="f-material" list="dl-materials" placeholder="e.g. Leather, Silk, Steel" autocomplete="off">
-              </div>
-              <div class="field">
-                <label for="f-condition">Condition</label>
-                <select id="f-condition">
-                  <option value="">Not specified</option>
-                  <option value="New with box/tag">New with box / tag</option>
-                  <option value="New without box">New without box</option>
-                  <option value="Pre-owned">Pre-owned</option>
-                  <option value="Display / Sample">Display / Sample</option>
-                </select>
-              </div>
-            </div>
-            <div class="field">
-              <label for="f-notes">Notes / Description</label>
-              <textarea id="f-notes" rows="2" placeholder="Measurements, buckle finish, defects, supplier, WooCommerce description…"></textarea>
+            <div class="ai-bar-btns">
+              <button type="button" class="btn btn-ai" id="btn-ai-views">✨ Generate Missing Views</button>
+              <button type="button" class="btn btn-sm" id="btn-ai-clean">🪄 Clean Studio Shot</button>
+              <button type="button" class="btn btn-sm" id="btn-ai-fill">📝 Auto-Fill Details</button>
             </div>
           </div>
-        </details>
-
-        <datalist id="dl-cats"></datalist>
-        <datalist id="dl-brands"></datalist>
-        <datalist id="dl-locs"></datalist>
-        <datalist id="dl-materials"></datalist>
-      </div>
-
-      <!-- Colours / Styles (Variants) -->
-      <div class="card">
-        <div class="sec-head">
-          <h2>3. Colour / Style Variants</h2>
-          <button type="button" class="btn-link" id="btn-rm-var" hidden>Remove variant</button>
-        </div>
-        <div class="chips" id="var-chips"></div>
-        <div class="row-inline">
-          <input id="f-color" placeholder="Colour or style, e.g. Black, Navy Striped, Gold" autocomplete="off">
-          <button type="button" class="btn" id="btn-add-var">＋ Variant</button>
-        </div>
-        <div class="field" style="margin-top:8px">
-          <label for="f-var-location">Variant shelf / location (optional — overrides default shelf)</label>
-          <input id="f-var-location" list="dl-locs" placeholder="Same as product shelf, or e.g. Rack B4" autocomplete="off">
-        </div>
-      </div>
-
-      <!-- Stock & Sizing -->
-      <div class="card">
-        <div class="sec-head">
-          <h2>4. Stock &amp; Sizes <span class="sub-tag" id="lbl-stock-for"></span></h2>
-          <div class="seg" role="group" aria-label="Sizing mode">
-            <button type="button" class="seg-btn" id="mode-onesize" data-mode="onesize">One Size</button>
-            <button type="button" class="seg-btn" id="mode-sized" data-mode="sized">Sized</button>
-          </div>
         </div>
 
-        <!-- One Size Mode -->
-        <div id="box-onesize" hidden>
-          <div class="onesize-row">
-            <div>
-              <div class="onesize-title">Quantity in stock</div>
-              <div class="mut" id="onesize-unit-hint">Counted in pieces</div>
-            </div>
-            <div class="stepper">
-              <button type="button" class="step-btn" id="os-minus" aria-label="Decrease quantity">−</button>
-              <input id="os-qty" class="step-val" type="number" min="0" inputmode="numeric" value="1" aria-label="Quantity">
-              <button type="button" class="step-btn" id="os-plus" aria-label="Increase quantity">+</button>
-            </div>
-          </div>
-          <div class="quick-qty-bar">
-            <button type="button" class="chip-mini" data-os-add="1">+1</button>
-            <button type="button" class="chip-mini" data-os-add="2">+2</button>
-            <button type="button" class="chip-mini" data-os-add="5">+5</button>
-            <button type="button" class="chip-mini" data-os-add="10">+10</button>
-          </div>
+        <!-- Save Actions -->
+        <div class="save-bar">
+          <button type="button" class="btn btn-lg" id="btn-step4-back">← Back</button>
+          <button type="button" class="btn btn-primary btn-lg" id="btn-save" style="flex:1">Save &amp; Next Product</button>
+          <button type="button" class="btn btn-lg" id="btn-clear">Clear</button>
         </div>
-
-        <!-- Sized Mode -->
-        <div id="box-sized" hidden>
-          <div class="preset-bar">
-            <div class="chips" id="preset-tabs"></div>
-          </div>
-          <p class="mut small-hint">Tap a size to add +1 to stock (tap again to add more):</p>
-          <div class="size-grid" id="size-grid"></div>
-
-          <div class="divider-label">Custom size</div>
-          <div class="row-inline">
-            <input id="f-custom-size" placeholder="Size (e.g. 42.5, 95cm, XL)" enterkeyhint="done" style="flex:1 1 110px">
-            <button type="button" class="btn-sq" id="cs-minus" aria-label="Less">−</button>
-            <input id="f-custom-qty" class="qty-in" inputmode="numeric" value="1" aria-label="Quantity">
-            <button type="button" class="btn-sq" id="cs-plus" aria-label="More">+</button>
-            <button type="button" class="btn btn-primary" id="btn-add-size">Add</button>
-          </div>
-
-          <div class="selected-sizes" id="selected-sizes"></div>
-          <button type="button" class="btn btn-full" id="btn-copy-sizes" hidden style="margin-top:8px">Copy sizes from another variant</button>
-        </div>
-      </div>
-
-      <!-- Photos -->
-      <div class="card" id="card-photos">
-        <div class="sec-head">
-          <h2>5. Photos <span class="sub-tag" id="lbl-photo-for"></span></h2>
-          <label class="btn-sm" id="lbl-gallery-extra">
-            🖼️ From Gallery
-            <input type="file" id="in-gallery-extra" accept="image/*" multiple hidden>
-          </label>
-        </div>
-        <p class="mut small-hint" id="photo-hint">Snap just 1 clear photo — then use AI below to generate the other studio angles, or shoot them manually.</p>
-        <div class="photo-grid" id="photo-grid"></div>
-        <div class="free-bg-bar" id="free-bg-bar">
-          <button type="button" class="btn btn-free-bg btn-full" id="btn-free-bg-all">✂️ Free White BG (Clean All Photos · $0)</button>
-          <p class="mut small-hint" id="free-bg-status" style="margin:6px 0 0;text-align:center">100% free &amp; unlimited on-device studio cutout (no API key needed).</p>
-        </div>
-        <div class="ai-bar blitz-hide" id="ai-bar">
-          <div class="ai-bar-head">
-            <span>✨ AI Photo Studio</span>
-            <span class="mut" id="ai-status">Snap 1 photo to enable</span>
-          </div>
-          <div class="ai-bar-btns">
-            <button type="button" class="btn btn-ai" id="btn-ai-views">✨ Generate Missing Views</button>
-            <button type="button" class="btn btn-sm" id="btn-ai-clean">🪄 Clean Studio Shot</button>
-            <button type="button" class="btn btn-sm" id="btn-ai-fill">📝 Auto-Fill Details</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Save Actions -->
-      <div class="save-bar">
-        <button type="button" class="btn btn-primary btn-lg" id="btn-save" style="flex:1">Save &amp; Next Product</button>
-        <button type="button" class="btn btn-lg" id="btn-clear">Clear</button>
       </div>
     </section>
 
@@ -588,6 +635,23 @@
         <button type="submit" class="btn btn-primary">Save Category</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Product Multi-Photo Preview Modal (Inspect Existing Before Creating) -->
+  <dialog id="dlg-prod-preview" class="modal modal-sheet" closedby="any" aria-labelledby="dlg-prev-title">
+    <div class="modal-head">
+      <div>
+        <h1 id="dlg-prev-title" class="modal-title">Product Preview</h1>
+        <p class="mut small-hint" id="dlg-prev-meta" style="margin:2px 0 0"></p>
+      </div>
+      <button type="button" class="icon-btn" id="btn-prev-x" aria-label="Close preview">✕</button>
+    </div>
+    <div class="prev-gallery" id="prev-gallery"></div>
+    <div class="prev-stock" id="prev-stock"></div>
+    <div class="prev-actions">
+      <button type="button" class="btn btn-primary btn-full" id="btn-prev-open">✓ Yes, Same Product — Add Stock / Edit</button>
+      <button type="button" class="btn btn-full" id="btn-prev-close">✕ Different Product — Continue Creating New</button>
+    </div>
   </dialog>
 
   <!-- Visual Photo Match Dialog (Already Snapped on Another Shelf?) -->
