@@ -498,6 +498,71 @@ input:focus, select:focus, textarea:focus {
   gap: 8px;
 }
 
+/* Compare & Merge Duplicates Modal */
+.dups-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 58dvh;
+  overflow-y: auto;
+}
+.dup-card {
+  border: 1px solid var(--bd-strong);
+  border-radius: 12px;
+  padding: 10px;
+  background: var(--bg);
+}
+.dup-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.dup-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.dup-side {
+  border: 1px solid var(--bd);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.dup-side-img {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  background: var(--surface-2);
+  display: grid;
+  place-items: center;
+  font-size: 28px;
+  cursor: pointer;
+}
+.dup-side-info {
+  padding: 6px 8px;
+  font-size: 12px;
+  line-height: 1.3;
+}
+.dup-side-info strong {
+  display: block;
+  font-size: 13px;
+  margin-bottom: 2px;
+}
+.dup-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 6px;
+  margin-top: 8px;
+}
+.dup-actions .btn-sm {
+  font-size: 12px;
+  padding: 6px 8px;
+}
+
 .row-inline {
   display: flex;
   gap: 8px;
@@ -883,16 +948,51 @@ input:focus, select:focus, textarea:focus {
 .sz-info {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   flex: 1 1 auto;
   min-width: 0;
 }
+.sz-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.sz-split-btn {
+  border: 1px dashed var(--ac);
+  background: var(--ac-soft);
+  color: var(--ac);
+  border-radius: 999px;
+  padding: 2px 8px;
+  min-height: 26px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  line-height: 1.2;
+}
+.sz-split-btn:active { opacity: 0.75; }
 .sz-loc-in {
-  min-height: 30px;
-  padding: 3px 8px;
-  font-size: 12px;
+  min-height: 34px;
+  padding: 4px 8px;
+  font-size: 12.5px;
   border-radius: 7px;
-  max-width: 190px;
+  width: 100%;
+  max-width: 220px;
+}
+.opt-tag {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--mut);
+}
+.match-code-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-size: 10.5px;
+  font-weight: 700;
+  margin-bottom: 2px;
 }
 .sz-row .sz-ctrl { display: flex; align-items: center; gap: 6px; }
 .sz-row .sz-ctrl button { min-width: 36px; height: 36px; border: 1px solid var(--bd); background: var(--surface); border-radius: 8px; cursor: pointer; font-weight: 600; }

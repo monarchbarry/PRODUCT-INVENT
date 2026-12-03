@@ -326,10 +326,12 @@
     const alphaRank = { XXS: 1, XS: 2, S: 3, M: 4, L: 5, XL: 6, XXL: 7, XXXL: 8, OS: 9 };
     arr.sort((a, b) => {
       const ra = alphaRank[a.size.toUpperCase()], rb = alphaRank[b.size.toUpperCase()];
-      if (ra && rb) return ra - rb;
+      if (ra && rb && ra !== rb) return ra - rb;
       const na = parseFloat(a.size), nb = parseFloat(b.size);
       if (!Number.isNaN(na) && !Number.isNaN(nb) && na !== nb) return na - nb;
-      return a.size.localeCompare(b.size, undefined, { numeric: true });
+      const cmp = a.size.localeCompare(b.size, undefined, { numeric: true });
+      if (cmp !== 0) return cmp;
+      return String(a.location || '').localeCompare(String(b.location || ''), undefined, { numeric: true, sensitivity: 'base' });
     });
   }
 
@@ -420,6 +422,23 @@
   let slotUrls = [];
   let previewUrls = [];
   let previewSku = null;
+  const imgSigCache = new WeakMap();
+  let dismissedDupPairs = new Set();
+
+  function loadDismissedDups() {
+    try {
+      const raw = localStorage.getItem('stockstudio_dismissed_dups');
+      if (raw) dismissedDupPairs = new Set(JSON.parse(raw));
+    } catch (e) {}
+  }
+
+  function saveDismissedDups() {
+    try { localStorage.setItem('stockstudio_dismissed_dups', JSON.stringify([...dismissedDupPairs])); } catch (e) {}
+  }
+
+  function pairKey(a, b) {
+    return a < b ? `${a}||${b}` : `${b}||${a}`;
+  }
 
   function loadBlitzState() {
     try {
@@ -647,18 +666,65 @@
   }
 
   /* ==================== IMAGE COMPRESSION & BARCODE ==================== */
+  async function readFileBytesSafe(file) {
+    // On Android WebView, a freshly captured camera content:// URI can occasionally need a brief moment to flush
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const buf = await file.arrayBuffer();
+        if (buf && buf.byteLength > 0) return new Blob([buf], { type: file.type || 'image/jpeg' });
+      } catch (e) {}
+      await new Promise((r) => setTimeout(r, 180));
+    }
+    if (file.size > 0) return file;
+    throw new Error('Empty camera file');
+  }
+
+  function loadImageViaTag(blob) {
+    return new Promise((res, rej) => {
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = () => { URL.revokeObjectURL(url); res(img); };
+      img.onerror = (err) => { URL.revokeObjectURL(url); rej(err || new Error('Image decode failed')); };
+      img.src = url;
+    });
+  }
+
   async function shrinkPhoto(file) {
     const [maxDimStr, qualStr] = (settings.photoQuality || '1600:0.85').split(':');
     const maxDim = parseInt(maxDimStr, 10) || 1600;
     const quality = parseFloat(qualStr) || 0.85;
-    const bm = await createImageBitmap(file);
-    const scale = Math.min(1, maxDim / Math.max(bm.width, bm.height));
-    const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(bm.width * scale));
-    c.height = Math.max(1, Math.round(bm.height * scale));
-    c.getContext('2d').drawImage(bm, 0, 0, c.width, c.height);
-    if (bm.close) bm.close();
-    return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('toBlob failed'))), 'image/jpeg', quality));
+    const rawBlob = await readFileBytesSafe(file);
+
+    // Tier 1: createImageBitmap (fast)
+    try {
+      const bm = await createImageBitmap(rawBlob);
+      const scale = Math.min(1, maxDim / Math.max(bm.width, bm.height));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(bm.width * scale));
+      c.height = Math.max(1, Math.round(bm.height * scale));
+      c.getContext('2d').drawImage(bm, 0, 0, c.width, c.height);
+      if (bm.close) bm.close();
+      const out = await new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('toBlob failed'))), 'image/jpeg', quality));
+      if (out && out.size > 0) return out;
+    } catch (e1) {
+      // Tier 2: <img> tag decode fallback (handles huge/oddly-encoded Android camera JPEGs)
+      try {
+        const img = await loadImageViaTag(rawBlob);
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        const scale = Math.min(1, maxDim / Math.max(w, h));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(w * scale));
+        c.height = Math.max(1, Math.round(h * scale));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        const out = await new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('toBlob failed'))), 'image/jpeg', quality));
+        if (out && out.size > 0) return out;
+      } catch (e2) {
+        // Tier 3: Never drop the user's photo — keep raw JPEG blob directly
+        return rawBlob;
+      }
+    }
+    return rawBlob;
   }
 
   async function decodeBarcodeFromFile(file) {
@@ -821,7 +887,7 @@
     const filtered = all.filter((p) => {
       if (matchTypeFilter && p.type !== matchTypeFilter) return false;
       if (!q) return true;
-      return [p.name, p.sku, p.location, p.brand, ...(p.variants || []).map((v) => v.color + ' ' + (v.location || ''))].join(' ').toLowerCase().includes(q);
+      return [p.name, p.sku, p.barcode, p.location, p.brand, ...(p.variants || []).map((v) => v.color + ' ' + (v.location || ''))].join(' ').toLowerCase().includes(q);
     });
 
     if (!filtered.length) {
@@ -838,7 +904,7 @@
         <div class="match-img">${u ? `<img class="match-img" src="${u}" alt="" loading="lazy">` : t.icon}</div>
         <div class="match-meta">
           <strong>${esc(p.name)}</strong>
-          <span>${qty} ${qty === 1 ? t.unit : t.units}${loc ? ' · ' + esc(loc) : ''}</span>
+          <span>${p.barcode ? `🏷️ ${esc(p.barcode)} · ` : ''}${qty} ${qty === 1 ? t.unit : t.units}${loc ? ' · ' + esc(loc) : ''}</span>
         </div>
       </button>`;
     }).join('');
@@ -854,7 +920,9 @@
       return false;
     }
     captureStep = target;
+    cur._step = captureStep;
     renderStepBar();
+    markDirty();
     window.scrollTo({ top: 0, behavior: 'smooth' });
     if (focus && target === 1) setTimeout(() => $('#f-name')?.focus(), 60);
     return true;
@@ -875,37 +943,70 @@
   function renderNameMatches() {
     const box = $('#name-match-box');
     const emptyHint = $('#name-match-empty');
-    const q = cur.name.trim().toLowerCase();
-    const tokens = q.split(/\s+/).filter((t) => t.length >= 2);
-    if (!tokens.length) {
+    const codeRaw = (cur.barcode || '').trim();
+    const codeQ = codeRaw.toLowerCase();
+    const nameRaw = (cur.name || '').trim();
+    const nameQ = nameRaw.toLowerCase();
+    const nameTokens = nameQ.split(/\s+/).filter((t) => t.length >= 2);
+    const hasCode = codeQ.length >= 2;
+    const hasName = nameTokens.length > 0;
+
+    if (!hasCode && !hasName) {
       box.hidden = true;
       emptyHint.hidden = false;
       emptyHint.textContent = mem.size
-        ? `Start typing the product name above — I'll check your ${mem.size} saved item${mem.size === 1 ? '' : 's'} & show photos before you create a duplicate.`
-        : 'Type the product name above and tap Continue to Details.';
+        ? `Enter a product code/barcode (optional) or product name above — I'll check your ${mem.size} saved item${mem.size === 1 ? '' : 's'} & show photos before you create a duplicate.`
+        : 'Enter an optional product code, type the product name above, and tap Continue to Details.';
       return;
     }
 
-    const matches = [...mem.values()]
-      .filter((p) => {
-        if (p.sku === cur.orig) return false;
-        const hay = [p.name, p.brand, p.sku, p.category].join(' ').toLowerCase();
-        return tokens.every((tk) => hay.includes(tk)) || hay.includes(q);
-      })
-      .sort((a, b) => (b.ts || 0) - (a.ts || 0))
-      .slice(0, 12);
+    const scored = [];
+    for (const p of mem.values()) {
+      if (p.sku === cur.orig) continue;
+      let score = 0;
+      let codeMatched = false;
+      const pCode = (p.barcode || '').trim().toLowerCase();
+      const pSku = (p.sku || '').trim().toLowerCase();
+      const hay = [p.name, p.brand, p.sku, p.barcode, p.category].join(' ').toLowerCase();
+
+      if (hasCode) {
+        if ((pCode && pCode === codeQ) || pSku === codeQ) {
+          score += 100;
+          codeMatched = true;
+        } else if ((pCode && pCode.includes(codeQ)) || pSku.includes(codeQ)) {
+          score += 75;
+          codeMatched = true;
+        } else if (hay.includes(codeQ)) {
+          score += 55;
+        }
+      }
+
+      if (hasName) {
+        if (p.name.trim().toLowerCase() === nameQ) score += 60;
+        else if (nameTokens.every((tk) => hay.includes(tk)) || hay.includes(nameQ)) score += 40;
+      }
+
+      if (score > 0) scored.push({ p, score, codeMatched });
+    }
+
+    scored.sort((a, b) => (b.score - a.score) || ((b.p.ts || 0) - (a.p.ts || 0)));
+    const matches = scored.slice(0, 12);
 
     if (!matches.length) {
       box.hidden = true;
       emptyHint.hidden = false;
-      emptyHint.textContent = `✓ No existing products match "${cur.name.trim()}" — safe to continue as a new product!`;
+      const what = [codeRaw ? `code "${codeRaw}"` : '', nameRaw ? `"${nameRaw}"` : ''].filter(Boolean).join(' / ');
+      emptyHint.textContent = `✓ No existing products match ${what} — safe to continue as a new product!`;
       return;
     }
 
     emptyHint.hidden = true;
     box.hidden = false;
-    $('#name-match-title').textContent = `⚠ ${matches.length} existing match${matches.length === 1 ? '' : 'es'} — tap a photo to check`;
-    $('#name-match-grid').innerHTML = matches.map((p) => {
+    const exactCodeCount = matches.filter((m) => m.codeMatched).length;
+    $('#name-match-title').textContent = exactCodeCount
+      ? `🎯 ${exactCodeCount} code match${exactCodeCount === 1 ? '' : 'es'} (${matches.length} total) — tap a photo to check`
+      : `⚠ ${matches.length} existing match${matches.length === 1 ? '' : 'es'} — tap a photo to check`;
+    $('#name-match-grid').innerHTML = matches.map(({ p, codeMatched }) => {
       const u = thumbFor(p);
       const t = typeOf(p.type);
       const qty = productUnits(p);
@@ -914,8 +1015,9 @@
       return `<button type="button" class="match-card" data-prev-sku="${esc(p.sku)}">
         <div class="match-img">${u ? `<img class="match-img" src="${u}" alt="" loading="lazy">` : t.icon}</div>
         <div class="match-meta">
+          ${codeMatched ? `<span class="match-code-badge">🎯 Code: ${esc(p.barcode || p.sku)}</span>` : ''}
           <strong>${esc(p.name)}</strong>
-          <span>${qty} ${qty === 1 ? t.unit : t.units} · 📷${phCount}${loc ? ' · ' + esc(loc) : ''}</span>
+          <span>${!codeMatched && p.barcode ? `🏷️ ${esc(p.barcode)} · ` : ''}${qty} ${qty === 1 ? t.unit : t.units} · 📷${phCount}${loc ? ' · ' + esc(loc) : ''}</span>
         </div>
       </button>`;
     }).join('');
@@ -931,7 +1033,7 @@
     const t = typeOf(p.type);
     const qty = productUnits(p);
     $('#dlg-prev-title').textContent = p.name;
-    const meta = [p.sku, p.category || t.label, p.brand, p.price ? formatMoney(p.price) : ''].filter(Boolean).join(' · ');
+    const meta = [p.barcode ? `Code ${p.barcode}` : '', p.sku, p.category || t.label, p.brand, p.price ? formatMoney(p.price) : ''].filter(Boolean).join(' · ');
     $('#dlg-prev-meta').textContent = meta;
 
     const photos = [];
@@ -977,6 +1079,315 @@
       : '✕ Different Product — Continue Creating New';
 
     $('#dlg-prod-preview').showModal();
+  }
+
+  /* ==================== COMPARE & MERGE EXISTING PRODUCTS ==================== */
+  function nameSimilarity(a, b) {
+    const clean = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').trim();
+    const ca = clean(a), cb = clean(b);
+    if (!ca || !cb) return 0;
+    if (ca === cb) return 1;
+    if (ca.includes(cb) || cb.includes(ca)) {
+      const ratio = Math.min(ca.length, cb.length) / Math.max(ca.length, cb.length);
+      if (ratio >= 0.45) return 0.72 + ratio * 0.25;
+    }
+    const ta = new Set(ca.split(/\s+/).filter((w) => w.length >= 2));
+    const tb = new Set(cb.split(/\s+/).filter((w) => w.length >= 2));
+    if (!ta.size || !tb.size) return 0;
+    let inter = 0;
+    for (const w of ta) if (tb.has(w)) inter++;
+    return inter / (ta.size + tb.size - inter);
+  }
+
+  async function computePhotoSig(blob) {
+    if (!blob) return null;
+    if (imgSigCache.has(blob)) return imgSigCache.get(blob);
+    try {
+      const bm = await createImageBitmap(blob);
+      // 1. 9x8 grayscale dHash (64 bits)
+      const c1 = document.createElement('canvas');
+      c1.width = 9; c1.height = 8;
+      const g1 = c1.getContext('2d', { willReadFrequently: true });
+      g1.drawImage(bm, 0, 0, 9, 8);
+      const d1 = g1.getImageData(0, 0, 9, 8).data;
+      const bits = new Uint8Array(64);
+      let bi = 0;
+      for (let y = 0; y < 8; y++) {
+        for (let x = 0; x < 8; x++) {
+          const iL = (y * 9 + x) * 4, iR = (y * 9 + x + 1) * 4;
+          const lumL = d1[iL] * 0.299 + d1[iL + 1] * 0.587 + d1[iL + 2] * 0.114;
+          const lumR = d1[iR] * 0.299 + d1[iR + 1] * 0.587 + d1[iR + 2] * 0.114;
+          bits[bi++] = lumL > lumR ? 1 : 0;
+        }
+      }
+
+      // 2. 16x16 center-cropped RGB colour histogram (4x4x4 = 64 bins)
+      const c2 = document.createElement('canvas');
+      c2.width = 16; c2.height = 16;
+      const g2 = c2.getContext('2d', { willReadFrequently: true });
+      const sx = bm.width * 0.12, sy = bm.height * 0.12, sw = bm.width * 0.76, sh = bm.height * 0.76;
+      g2.drawImage(bm, sx, sy, sw, sh, 0, 0, 16, 16);
+      if (bm.close) bm.close();
+      const d2 = g2.getImageData(0, 0, 16, 16).data;
+      const hist = new Float32Array(64);
+      for (let i = 0; i < d2.length; i += 4) {
+        const bin = ((d2[i] >> 6) << 4) | ((d2[i + 1] >> 6) << 2) | (d2[i + 2] >> 6);
+        hist[bin] += 1;
+      }
+      let norm = 0;
+      for (let i = 0; i < 64; i++) norm += hist[i] * hist[i];
+      norm = Math.sqrt(norm) || 1;
+      for (let i = 0; i < 64; i++) hist[i] /= norm;
+
+      const sig = { bits, hist };
+      imgSigCache.set(blob, sig);
+      return sig;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function photoSimilarity(sigA, sigB) {
+    if (!sigA || !sigB) return 0;
+    let sameBits = 0;
+    for (let i = 0; i < 64; i++) if (sigA.bits[i] === sigB.bits[i]) sameBits++;
+    const hashSim = sameBits / 64;
+    let dot = 0;
+    for (let i = 0; i < 64; i++) dot += sigA.hist[i] * sigB.hist[i];
+    return hashSim * 0.55 + dot * 0.45;
+  }
+
+  async function findCandidateMatches() {
+    const all = [...mem.values()];
+    const sigs = new Map();
+    for (const p of all) {
+      const first = allPhotosOf(p)[0];
+      if (first) sigs.set(p.sku, await computePhotoSig(first.blob));
+    }
+
+    const pairs = [];
+    for (let i = 0; i < all.length; i++) {
+      for (let j = i + 1; j < all.length; j++) {
+        const a = all[i], b = all[j];
+        if (dismissedDupPairs.has(pairKey(a.sku, b.sku))) continue;
+
+        const reasons = [];
+        let score = 0;
+
+        if (a.barcode && b.barcode && a.barcode.trim().toLowerCase() === b.barcode.trim().toLowerCase()) {
+          reasons.push('Same Barcode');
+          score = Math.max(score, 1.0);
+        }
+
+        const sameType = a.type === b.type;
+        const nSim = nameSimilarity(a.name, b.name);
+        if (nSim >= 0.52) {
+          reasons.push(`Name ${Math.round(nSim * 100)}%`);
+          score = Math.max(score, nSim);
+        }
+
+        if (sameType) {
+          const pSim = photoSimilarity(sigs.get(a.sku), sigs.get(b.sku));
+          if (pSim >= 0.80 || (pSim >= 0.72 && (nSim >= 0.30 || (a.brand && a.brand.toLowerCase() === b.brand.toLowerCase())))) {
+            reasons.push(`Photo ${Math.round(pSim * 100)}%`);
+            score = Math.max(score, pSim);
+          }
+        }
+
+        if (reasons.length) {
+          pairs.push({ a, b, score, reasons });
+        }
+      }
+    }
+
+    pairs.sort((x, y) => y.score - x.score);
+    return pairs.slice(0, 30);
+  }
+
+  async function mergeProducts(keepSku, dropSku) {
+    const keep = mem.get(keepSku);
+    const drop = mem.get(dropSku);
+    if (!keep || !drop || keepSku === dropSku) return;
+
+    const merged = {
+      ...keep,
+      ts: Date.now(),
+      category: keep.category || drop.category,
+      brand: keep.brand || drop.brand,
+      price: keep.price || drop.price,
+      costPrice: keep.costPrice || drop.costPrice,
+      location: keep.location || drop.location,
+      barcode: keep.barcode || drop.barcode,
+      gender: keep.gender || drop.gender,
+      material: keep.material || drop.material,
+      condition: keep.condition || drop.condition,
+      notes: keep.notes && drop.notes && keep.notes !== drop.notes
+        ? `${keep.notes} | ${drop.notes}`
+        : (keep.notes || drop.notes),
+      variants: keep.variants.map((v) => ({
+        ...v,
+        sizes: (v.sizes || []).map((s) => ({ ...s })),
+        photos: { ...(v.photos || {}) },
+        photoUrls: { ...(v.photoUrls || {}) },
+        photoDocIds: { ...(v.photoDocIds || {}) },
+        aiSlots: Array.isArray(v.aiSlots) ? [...v.aiSlots] : []
+      }))
+    };
+
+    const keepBaseLoc = (keep.location || '').trim();
+    const dropBaseLoc = (drop.location || '').trim();
+
+    for (const dv of (drop.variants || [])) {
+      const dColor = (dv.color || '').trim();
+      const dLoc = (dv.location || dropBaseLoc || '').trim();
+      const matchVar = merged.variants.find((kv) => (kv.color || '').trim().toLowerCase() === dColor.toLowerCase());
+
+      if (matchVar) {
+        const kvBaseLoc = (matchVar.location || keepBaseLoc || '').trim();
+        if (merged.sizeMode === 'onesize' && drop.sizeMode === 'onesize') {
+          matchVar.qty = (Number(matchVar.qty) || 0) + (Number(dv.qty) || 0);
+          if (dLoc && kvBaseLoc && dLoc.toLowerCase() !== kvBaseLoc.toLowerCase() && !kvBaseLoc.toLowerCase().includes(dLoc.toLowerCase())) {
+            matchVar.location = `${kvBaseLoc}, ${dLoc}`;
+          } else if (!kvBaseLoc && dLoc) {
+            matchVar.location = dLoc;
+          }
+        } else {
+          // Promote to sized mode if either has sizes
+          if (merged.sizeMode !== 'sized') {
+            merged.sizeMode = 'sized';
+            if (matchVar.qty > 0 && !matchVar.sizes.length) {
+              matchVar.sizes.push({ size: 'One Size', qty: matchVar.qty, location: kvBaseLoc });
+            }
+          }
+          const dSizes = (dv.sizes && dv.sizes.length)
+            ? dv.sizes
+            : (dv.qty > 0 ? [{ size: 'One Size', qty: dv.qty, location: dLoc }] : []);
+          for (const ds of dSizes) {
+            const sLoc = (ds.location || dLoc || '').trim();
+            const ex = matchVar.sizes.find((ks) =>
+              ks.size.toLowerCase() === ds.size.toLowerCase() &&
+              (ks.location || kvBaseLoc || '').trim().toLowerCase() === sLoc.toLowerCase()
+            );
+            if (ex) {
+              ex.qty += (Number(ds.qty) || 0);
+              if (!ex.location && sLoc) ex.location = sLoc;
+            } else {
+              matchVar.sizes.push({ size: ds.size, qty: Number(ds.qty) || 0, location: sLoc });
+            }
+          }
+          sortSizes(matchVar.sizes);
+          matchVar.qty = matchVar.sizes.reduce((acc, s) => acc + s.qty, 0);
+        }
+
+        // Preserve any photos from drop that keep doesn't have (or store as extra-N)
+        for (const [slotId, blob] of Object.entries(dv.photos || {})) {
+          if (!blob || slotId === 'cover') continue;
+          const targetSlot = !matchVar.photos[slotId] ? slotId : nextExtraSlotId(matchVar);
+          matchVar.photos[targetSlot] = blob;
+          if (dv.photoUrls && dv.photoUrls[slotId]) matchVar.photoUrls[targetSlot] = dv.photoUrls[slotId];
+        }
+      } else {
+        // Append distinct colour variant with its exact shelf & photos
+        merged.variants.push({
+          color: dColor || 'Variant',
+          location: dLoc,
+          qty: dv.qty != null ? Number(dv.qty) : 0,
+          sizes: (dv.sizes || []).map((s) => ({ size: s.size, qty: Number(s.qty) || 0, location: (s.location || '').trim() })),
+          photos: { ...(dv.photos || {}) },
+          photoUrls: { ...(dv.photoUrls || {}) },
+          photoDocIds: {},
+          thumbDataUrl: dv.thumbDataUrl || '',
+          aiSlots: Array.isArray(dv.aiSlots) ? [...dv.aiSlots] : []
+        });
+      }
+    }
+
+    // Write merged record FIRST before deleting dropped duplicate (crash-safe)
+    await dbPut(merged);
+    await dbDelete(dropSku);
+    renderInventory();
+    renderCapture();
+    showToast(`Merged "${drop.name}" into "${merged.name}"!`);
+  }
+
+  function renderDupSideHtml(p, tagLabel) {
+    const t = typeOf(p.type);
+    const u = thumbFor(p);
+    const qty = productUnits(p);
+    const ph = allPhotosOf(p).length;
+    const locs = uniq([
+      ...(p.variants || []).flatMap((v) => (v.sizes || []).map((s) => (s.location || '').trim())),
+      ...(p.variants || []).map((v) => (v.location || p.location || '').trim()),
+      (p.location || '').trim()
+    ]).join(', ');
+    return `<div class="dup-side">
+      <div class="dup-side-img" data-prev-sku="${esc(p.sku)}" title="Tap to preview all photos">${u ? `<img class="dup-side-img" src="${u}" alt="">` : t.icon}</div>
+      <div class="dup-side-info">
+        <strong>${esc(tagLabel)}: ${esc(p.name)}</strong>
+        <div class="mut">${esc(p.sku)} · ${qty} ${qty === 1 ? t.unit : t.units} · 📷${ph}</div>
+        ${locs ? `<div class="mut">📍 ${esc(locs)}</div>` : ''}
+      </div>
+    </div>`;
+  }
+
+  function renderManualMergePicker() {
+    const all = [...mem.values()].sort((a, b) => a.name.localeCompare(b.name));
+    const opts = '<option value="">Select product…</option>' + all.map((p) =>
+      `<option value="${esc(p.sku)}">${esc(p.name)} (${esc(p.sku)} · ${productUnits(p)} in stock)</option>`
+    ).join('');
+    const sA = $('#mm-keep'), sB = $('#mm-drop');
+    const kA = sA.value, kB = sB.value;
+    sA.innerHTML = opts;
+    sB.innerHTML = opts;
+    if (mem.has(kA)) sA.value = kA;
+    if (mem.has(kB)) sB.value = kB;
+    updateManualMergePreview();
+  }
+
+  function updateManualMergePreview() {
+    const a = mem.get($('#mm-keep').value);
+    const b = mem.get($('#mm-drop').value);
+    const box = $('#mm-preview');
+    if (a && b && a.sku !== b.sku) {
+      box.hidden = false;
+      box.innerHTML = renderDupSideHtml(a, 'Keep A') + renderDupSideHtml(b, 'Merge B');
+    } else {
+      box.hidden = true;
+      box.innerHTML = '';
+    }
+  }
+
+  async function openCompareDuplicatesModal() {
+    const dlg = $('#dlg-dups');
+    $('#dups-summary').textContent = `Comparing ${mem.size} saved products (names, barcodes & photos)…`;
+    $('#dups-list').innerHTML = '<p class="mut" style="text-align:center;padding:16px">Scanning…</p>';
+    renderManualMergePicker();
+    if (!dlg.open) dlg.showModal();
+
+    const pairs = await findCandidateMatches();
+    if (!pairs.length) {
+      $('#dups-summary').textContent = `Scanned ${mem.size} products — no automatic duplicates found!`;
+      $('#dups-list').innerHTML = '<p class="mut" style="text-align:center;padding:14px">No matching duplicates detected. You can still pick any 2 items below under Manual Compare &amp; Merge.</p>';
+      return;
+    }
+
+    $('#dups-summary').textContent = `Found ${pairs.length} possible match${pairs.length === 1 ? '' : 'es'} — tap any photo to inspect all angles before merging.`;
+    $('#dups-list').innerHTML = pairs.map(({ a, b, reasons }) => `
+      <div class="dup-card">
+        <div class="dup-card-head">
+          <span class="tag tag-zero">${esc(reasons.join(' · '))}</span>
+          <span class="mut">${esc(typeOf(a.type).icon)} ${esc(typeOf(a.type).label)}</span>
+        </div>
+        <div class="dup-pair">
+          ${renderDupSideHtml(a, 'A')}
+          ${renderDupSideHtml(b, 'B')}
+        </div>
+        <div class="dup-actions">
+          <button type="button" class="btn-sm btn-primary" data-merge-keep="${esc(a.sku)}" data-merge-drop="${esc(b.sku)}">Keep A (+B)</button>
+          <button type="button" class="btn-sm" data-merge-keep="${esc(b.sku)}" data-merge-drop="${esc(a.sku)}">Keep B (+A)</button>
+          <button type="button" class="btn-sm" data-dup-skip="${esc(pairKey(a.sku, b.sku))}" title="Not the same product">✕ Same? No</button>
+        </div>
+      </div>`).join('');
   }
 
   function renderCapture() {
@@ -1048,10 +1459,13 @@
     const P = [...mem.values()];
     $('#dl-cats').innerHTML = typeCats.map((c) => `<option value="${esc(c)}">`).join('');
     $('#dl-brands').innerHTML = uniq(P.map((p) => p.brand)).map((b) => `<option value="${esc(b)}">`).join('');
+    const storeCombos = STORE_SHELVES.flatMap((sh) => STORE_ROWS.map((rw) => `${sh} · ${rw}`));
     $('#dl-locs').innerHTML = uniq([
+      activeShelfLabel(),
       ...P.map((p) => p.location),
       ...P.flatMap((p) => (p.variants || []).map((vr) => vr.location)),
-      ...P.flatMap((p) => (p.variants || []).flatMap((vr) => (vr.sizes || []).map((s) => s.location)))
+      ...P.flatMap((p) => (p.variants || []).flatMap((vr) => (vr.sizes || []).map((s) => s.location))),
+      ...storeCombos
     ]).map((l) => `<option value="${esc(l)}">`).join('');
     $('#dl-materials').innerHTML = uniq([...DEFAULT_MATERIALS, ...P.map((p) => p.material)]).map((m) => `<option value="${esc(m)}">`).join('');
 
@@ -1119,13 +1533,29 @@
     }).join('');
 
     const total = v.sizes.reduce((a, s) => a + s.qty, 0);
-    const defaultLocHint = (v.location || cur.location || '').trim();
+    const activeLoc = activeShelfLabel();
+    const defaultLocHint = (activeLoc || v.location || cur.location || '').trim();
+    const hintEl = $('#size-shelf-hint');
+    if (hintEl) {
+      hintEl.innerHTML = activeLoc
+        ? `Tap a size to add +1 on <strong>📍 ${esc(activeLoc)}</strong>. Change the shelf/row above or tap <strong>＋ Shelf</strong> on any size row to add the same size on another shelf/row.`
+        : `Tap a size to add +1 to stock. Pick a shelf/row above or tap <strong>＋ Shelf</strong> on any size row to put the same size on different shelves &amp; rows.`;
+    }
+    const customLocInput = $('#f-custom-loc');
+    if (customLocInput) {
+      customLocInput.placeholder = activeLoc
+        ? `📍 Shelf / row (defaults to ${activeLoc})`
+        : '📍 Shelf / row for custom size (optional)';
+    }
     $('#selected-sizes').innerHTML = v.sizes.length
       ? v.sizes.map((s, i) => `
           <div class="sz-row">
             <div class="sz-info">
-              <span>Size <strong>${esc(s.size)}</strong></span>
-              <input class="sz-loc-in" list="dl-locs" data-sloc="${i}" value="${esc(s.location || '')}" placeholder="${esc(defaultLocHint ? '📍 ' + defaultLocHint : '📍 Size shelf / row (optional)')}" aria-label="Shelf for size ${esc(s.size)}">
+              <div class="sz-head">
+                <span>Size <strong>${esc(s.size)}</strong></span>
+                <button type="button" class="sz-split-btn" data-ssplit="${i}" title="Add size ${esc(s.size)} on another shelf or row">＋ Shelf</button>
+              </div>
+              <input class="sz-loc-in" list="dl-locs" data-sloc="${i}" value="${esc(s.location || '')}" placeholder="${esc(defaultLocHint ? '📍 ' + defaultLocHint : '📍 Shelf / row (e.g. Left 1 · R2)')}" aria-label="Shelf and row for size ${esc(s.size)}">
             </div>
             <span class="sz-ctrl">
               <button type="button" data-sd="${i}" data-step="-1" aria-label="Decrease">−</button>
@@ -1683,7 +2113,7 @@
       const u = thumbFor(p);
       const qty = productUnits(p);
       const phCount = allPhotosOf(p).length;
-      const meta = [p.sku, p.category || t.label, p.brand].filter(Boolean).map(esc).join(' · ');
+      const meta = [p.barcode ? `Code ${p.barcode}` : '', p.sku, p.category || t.label, p.brand].filter(Boolean).map(esc).join(' · ');
       const unitLbl = qty === 1 ? t.unit : t.units;
       const pShelves = shelvesOf(p);
       const shelfTag = pShelves.map((s) => {
@@ -1848,7 +2278,8 @@
     v.thumbDataUrl = '';
     if (Array.isArray(v.aiSlots)) v.aiSlots = v.aiSlots.filter((s) => s !== target);
     renderCapture();
-    markDirty();
+    // Flush draft immediately (no debounce) so Android WebView backgrounding cannot lose the photo
+    await saveDraft();
     return target;
   }
 
@@ -2276,12 +2707,13 @@
     // Sticky Store Shelf + Row Bar & Fast Blitz Toggle
     const applyActiveLocToDraft = () => {
       const loc = activeShelfLabel();
-      if (!cur.orig) {
+      const hasAnySizes = cur.variants.some((vr) => vr.sizes && vr.sizes.length > 0);
+      // Only auto-update the product's primary shelf before sizes are recorded (or if blank).
+      // Once sizes exist, changing the sticky bar lets you tag additional/same sizes on a DIFFERENT shelf & row!
+      if (!cur.orig && (!hasAnySizes || !cur.location.trim())) {
         cur.location = loc;
         $('#f-location').value = loc;
       }
-      // Note: When editing an existing product, we intentionally do NOT overwrite cur.location or V().location,
-      // so tapping a quick-size button automatically tags THAT new size with the new active shelf/row!
       renderCapture();
       markDirty();
     };
@@ -2615,6 +3047,9 @@
           renderNameMatches();
           renderStepBar();
         }
+        if (key === 'barcode') {
+          renderNameMatches();
+        }
         if (key === 'price' || key === 'costPrice') renderMargin();
         if (key === 'category') {
           const val = cur.category.trim().toLowerCase();
@@ -2629,8 +3064,14 @@
       const dupSku = $('#sku-dup-warn').dataset.dupSku;
       if (dupSku) openProductPreview(dupSku);
     });
+    $('#f-barcode').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        $('#f-name').focus();
+      }
+    });
     $('#f-name').addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); setCaptureStep(2); }
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); setCaptureStep(2); }
     });
 
     $('#f-sku').addEventListener('input', (e) => {
@@ -2659,20 +3100,32 @@
 
     // Barcode scan (in capture form)
     $('#in-scan').addEventListener('change', async (e) => {
-      const file = e.target.files && e.target.files[0];
-      e.target.value = '';
+      const inputEl = e.target;
+      const file = inputEl.files && inputEl.files[0];
       if (!file) return;
       showToast('Reading barcode…', 4000);
-      const code = await decodeBarcodeFromFile(file);
-      if (!code) return showToast('No barcode found. Hold steady in good light or type it.');
-      const existing = [...mem.values()].find((p) => p.barcode === code && p.sku !== cur.orig);
-      if (existing && await confirmDialog(`Barcode belongs to "${existing.name}" (${existing.sku}). Open it to edit?`, { title: 'Product Found', okText: 'Open Product' })) {
-        return openForEdit(existing.sku, true);
+      try {
+        const code = await decodeBarcodeFromFile(file);
+        if (!code) return showToast('No barcode found. Hold steady in good light or type it.');
+        const cleanScanned = code.trim();
+        cur.barcode = cleanScanned;
+        $('#f-barcode').value = cleanScanned;
+        renderNameMatches();
+        markDirty();
+        const existing = [...mem.values()].find((p) =>
+          p.sku !== cur.orig &&
+          ((p.barcode || '').trim().toLowerCase() === cleanScanned.toLowerCase() || p.sku.toLowerCase() === cleanScanned.toLowerCase())
+        );
+        if (existing) {
+          showToast(`Code "${cleanScanned}" matches "${existing.name}" — check photos below.`);
+          openProductPreview(existing.sku);
+        } else {
+          showToast(`Scanned code: ${cleanScanned}`);
+          if (!cur.name.trim()) $('#f-name').focus();
+        }
+      } finally {
+        try { inputEl.value = ''; } catch (e2) {}
       }
-      cur.barcode = code;
-      $('#f-barcode').value = code;
-      markDirty();
-      showToast(`Scanned: ${code}`);
     });
 
     // Variants
@@ -2776,17 +3229,21 @@
       renderCapture();
     });
 
-    const addSizeEntry = (sz, q = 1) => {
+    const resolveSizeLoc = (s) => (s.location || V().location || cur.location || '').trim();
+
+    const addSizeEntry = (sz, q = 1, explicitLoc = null) => {
       const baseLoc = (V().location || cur.location || '').trim();
-      const activeLoc = activeShelfLabel();
-      // If active sticky shelf differs from product/variant base shelf, tag this size with activeLoc!
-      const sizeLoc = (activeLoc && activeLoc.toLowerCase() !== baseLoc.toLowerCase()) ? activeLoc : '';
+      const targetLoc = (explicitLoc !== null ? explicitLoc : (activeShelfLabel() || baseLoc)).trim();
       const found = V().sizes.find((s) =>
         s.size.toLowerCase() === sz.toLowerCase() &&
-        (s.location || '').trim().toLowerCase() === sizeLoc.toLowerCase()
+        resolveSizeLoc(s).toLowerCase() === targetLoc.toLowerCase()
       );
-      if (found) found.qty += q;
-      else V().sizes.push({ size: sz, qty: q, location: sizeLoc });
+      if (found) {
+        found.qty += q;
+        if (!found.location && targetLoc) found.location = targetLoc;
+      } else {
+        V().sizes.push({ size: sz, qty: q, location: targetLoc });
+      }
       sortSizes(V().sizes);
     };
 
@@ -2808,17 +3265,19 @@
     const addCustomSize = () => {
       const sz = $('#f-custom-size').value.trim();
       const q = Math.max(1, parseInt($('#f-custom-qty').value, 10) || 1);
+      const customLoc = ($('#f-custom-loc')?.value || '').trim();
       if (!sz) return showToast('Enter a size first.');
-      addSizeEntry(sz, q);
+      addSizeEntry(sz, q, customLoc || null);
       $('#f-custom-size').value = '';
       $('#f-custom-qty').value = '1';
+      if ($('#f-custom-loc')) $('#f-custom-loc').value = '';
       renderCapture();
       markDirty();
       $('#f-custom-size').focus();
     };
     $('#btn-add-size').addEventListener('click', addCustomSize);
-    ['#f-custom-size', '#f-custom-qty'].forEach((s) => {
-      $(s).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addCustomSize(); } });
+    ['#f-custom-size', '#f-custom-qty', '#f-custom-loc'].forEach((s) => {
+      $(s).addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addCustomSize(); } });
     });
 
     $('#selected-sizes').addEventListener('input', (e) => {
@@ -2835,6 +3294,33 @@
       const btn = e.target.closest('button');
       if (!btn) return;
       const list = V().sizes;
+      if (btn.dataset.ssplit !== undefined) {
+        const idx = Number(btn.dataset.ssplit);
+        const orig = list[idx];
+        if (!orig) return;
+        const origLoc = resolveSizeLoc(orig);
+        // Ensure original row retains its explicit shelf so changing shelves later never blurs them
+        if (!orig.location && origLoc) orig.location = origLoc;
+        const activeLoc = activeShelfLabel();
+        const alreadyHasActive = activeLoc && list.some((s) =>
+          s.size.toLowerCase() === orig.size.toLowerCase() &&
+          resolveSizeLoc(s).toLowerCase() === activeLoc.toLowerCase()
+        );
+        const newLoc = (activeLoc && !alreadyHasActive) ? activeLoc : '';
+        const newEntry = { size: orig.size, qty: 1, location: newLoc };
+        list.splice(idx + 1, 0, newEntry);
+        renderCapture();
+        markDirty();
+        const locEl = document.querySelector(`#selected-sizes [data-sloc="${idx + 1}"]`);
+        if (locEl) {
+          locEl.focus();
+          if (newLoc) locEl.select();
+        }
+        showToast(newLoc
+          ? `Added Size ${orig.size} on ${newLoc} — edit shelf or qty anytime.`
+          : `Added another Size ${orig.size} row — pick or type its shelf & row!`);
+        return;
+      }
       if (btn.dataset.srm !== undefined) {
         list.splice(Number(btn.dataset.srm), 1);
       } else if (btn.dataset.sd !== undefined) {
@@ -2879,21 +3365,30 @@
     });
 
     $('#photo-grid').addEventListener('change', async (e) => {
-      const slot = e.target.closest('[data-slot]');
-      const file = e.target.files && e.target.files[0];
-      e.target.value = '';
+      const inputEl = e.target;
+      const slot = inputEl.closest('[data-slot]');
+      const file = inputEl.files && inputEl.files[0];
       if (!slot || !file) return;
+      const slotId = slot.dataset.slot;
+      const lblEl = slot.querySelector('.slot-lbl');
+      const prevTxt = lblEl ? lblEl.textContent : '';
+      if (lblEl) lblEl.textContent = 'Saving…';
       try {
-        await assignPhotoToSlot(slot.dataset.slot, file);
+        await assignPhotoToSlot(slotId, file);
       } catch (err) {
-        showToast('Could not process that photo.');
+        console.error('Photo capture error:', err);
+        if (lblEl) lblEl.textContent = prevTxt;
+        showToast('Could not read photo from camera. Please try again.');
+      } finally {
+        // Clear input value AFTER reading the file (clearing before reading drops content:// URIs on Android WebView!)
+        try { inputEl.value = ''; } catch (e2) {}
       }
     });
 
     // Gallery multi-pick (fills empty standard slots first, then adds extra-N)
     $('#in-gallery-extra').addEventListener('change', async (e) => {
-      const files = [...(e.target.files || [])];
-      e.target.value = '';
+      const inputEl = e.target;
+      const files = [...(inputEl.files || [])];
       if (!files.length) return;
       const v = V();
       const baseSlots = typeOf(cur.type).slots.map((s) => s.id);
@@ -2903,8 +3398,9 @@
           const emptyBase = baseSlots.find((id) => !v.photos[id]);
           await assignPhotoToSlot(emptyBase || '__extra__', f);
           added++;
-        } catch (err) { }
+        } catch (err) {}
       }
+      try { inputEl.value = ''; } catch (e2) {}
       if (added) showToast(`Added ${added} photo${added === 1 ? '' : 's'} from gallery.`);
     });
 
@@ -2959,8 +3455,8 @@
     $('#btn-ai-fill').addEventListener('click', autoFillDetailsFromPhotoAI);
     for (const sel of ['#in-retake-cam', '#in-retake-gal']) {
       $(sel).addEventListener('change', async (e) => {
-        const f = e.target.files && e.target.files[0];
-        e.target.value = '';
+        const inputEl = e.target;
+        const f = inputEl.files && inputEl.files[0];
         if (!f || !lightboxState) return;
         const slotId = lightboxState.slotId;
         try {
@@ -2968,6 +3464,8 @@
           openLightbox(slotId);
         } catch (err) {
           showToast('Could not replace photo.');
+        } finally {
+          try { inputEl.value = ''; } catch (e2) {}
         }
       });
     }
@@ -3111,6 +3609,59 @@
     $('#inv-cat-filter').addEventListener('change', renderInventory);
     $('#inv-shelf-filter').addEventListener('change', renderInventory);
     $('#inv-sort').addEventListener('change', renderInventory);
+
+    // Compare & Merge Existing Products
+    $('#btn-find-dups').addEventListener('click', () => {
+      if (mem.size < 2) return showToast('Save at least 2 products to compare & match.');
+      openCompareDuplicatesModal();
+    });
+    $('#btn-dups-close').addEventListener('click', () => $('#dlg-dups').close());
+    $('#mm-keep').addEventListener('change', updateManualMergePreview);
+    $('#mm-drop').addEventListener('change', updateManualMergePreview);
+    $('#mm-preview').addEventListener('click', (e) => {
+      const p = e.target.closest('[data-prev-sku]');
+      if (p) openProductPreview(p.dataset.prevSku, { fromInventory: true });
+    });
+    $('#btn-mm-merge').addEventListener('click', async () => {
+      const keepSku = $('#mm-keep').value;
+      const dropSku = $('#mm-drop').value;
+      if (!keepSku || !dropSku) return showToast('Select both Product A and Product B.');
+      if (keepSku === dropSku) return showToast('Pick two different products to merge.');
+      const a = mem.get(keepSku), b = mem.get(dropSku);
+      if (!a || !b) return;
+      if (!await confirmDialog(`Merge "${b.name}" (${b.sku}) into "${a.name}" (${a.sku})? All stock, per-size shelves, variants, and photos will be combined into "${a.name}".`, { title: 'Confirm Merge', okText: 'Merge Products' })) {
+        return;
+      }
+      await mergeProducts(keepSku, dropSku);
+      openCompareDuplicatesModal();
+    });
+
+    $('#dups-list').addEventListener('click', async (e) => {
+      const prev = e.target.closest('[data-prev-sku]');
+      if (prev) {
+        openProductPreview(prev.dataset.prevSku, { fromInventory: true });
+        return;
+      }
+      const skip = e.target.closest('[data-dup-skip]');
+      if (skip) {
+        dismissedDupPairs.add(skip.dataset.dupSkip);
+        saveDismissedDups();
+        openCompareDuplicatesModal();
+        return;
+      }
+      const mBtn = e.target.closest('[data-merge-keep]');
+      if (mBtn) {
+        const keepSku = mBtn.dataset.mergeKeep;
+        const dropSku = mBtn.dataset.mergeDrop;
+        const a = mem.get(keepSku), b = mem.get(dropSku);
+        if (!a || !b) return;
+        if (!await confirmDialog(`Keep "${a.name}" (${a.sku}) and merge all sizes, shelves, variants & photos from "${b.name}" (${b.sku}) into it?`, { title: 'Confirm Merge', okText: 'Merge Now' })) {
+          return;
+        }
+        await mergeProducts(keepSku, dropSku);
+        openCompareDuplicatesModal();
+      }
+    });
     $('#inv-type-filters').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-ftype]');
       if (!btn) return;
@@ -3256,6 +3807,7 @@
     loadSettings();
     loadTaxonomy();
     loadBlitzState();
+    loadDismissedDups();
     bindEvents();
 
     // Register PWA service worker only when served over http(s) outside the Android APK WebView
@@ -3274,6 +3826,7 @@
           if (row.sku === '__draft__') {
             if (row.cur && row.cur.variants) {
               cur = { ...blankDraft(row.cur.type || 'shoes'), ...row.cur };
+              if (cur._step >= 1 && cur._step <= 4) captureStep = cur._step;
               if (cur.gender || cur.material || cur.condition || cur.notes) $('#more-details').open = true;
               showToast('Restored your unsaved draft.');
             }

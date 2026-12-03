@@ -88,22 +88,34 @@
 
       <!-- 4-Step Capture Progress Bar -->
       <nav class="stepbar" id="wizard-steps" aria-label="Capture steps">
-        <button type="button" class="step-pill on" data-wstep="1"><span>1</span> Name</button>
+        <button type="button" class="step-pill on" data-wstep="1"><span>1</span> Code/Name</button>
         <button type="button" class="step-pill" data-wstep="2"><span>2</span> Details</button>
         <button type="button" class="step-pill" data-wstep="3"><span>3</span> Stock</button>
         <button type="button" class="step-pill" data-wstep="4"><span>4</span> Photos</button>
       </nav>
 
-      <!-- ==================== STEP 1: PRODUCT NAME & EXISTING CHECK ==================== -->
+      <!-- ==================== STEP 1: CODE, PRODUCT NAME & EXISTING CHECK ==================== -->
       <div class="wizard-pane" id="step-1" data-pane="1">
         <div class="card">
           <div class="sec-head">
-            <h2>Step 1 · Product Name</h2>
+            <h2>Step 1 · Code &amp; Product Name</h2>
             <span class="mut" id="draft-badge">Auto-saved draft</span>
           </div>
           <div class="field">
+            <label for="f-barcode">Product code / Barcode / UPC / EAN <span class="opt-tag">(optional — skip if none)</span></label>
+            <div class="row-inline">
+              <input id="f-barcode" placeholder="e.g. ANX-402, box code, or leave blank" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" aria-describedby="code-hint">
+              <label class="btn" id="lbl-scan">
+                📷 Scan
+                <input type="file" id="in-scan" accept="image/*" capture="environment" hidden>
+              </label>
+            </div>
+            <span id="code-hint" class="mut small-hint">Type or scan the item's code first to check if it already exists, or skip straight to Product name.</span>
+          </div>
+
+          <div class="field">
             <label for="f-name" id="lbl-name">Product name <span class="req">*</span></label>
-            <input id="f-name" placeholder="Type product name first, e.g. Air Max 90, Silk Tie…" autocomplete="off" enterkeyhint="next">
+            <input id="f-name" placeholder="Type product name, e.g. Anax Lace-Up, Silk Tie…" autocomplete="off" enterkeyhint="next" required>
           </div>
 
           <!-- Live Existing Products Match & Image Preview Strip -->
@@ -114,7 +126,7 @@
             </div>
             <div class="match-grid match-grid-inline" id="name-match-grid"></div>
           </div>
-          <p class="mut small-hint" id="name-match-empty" style="margin:6px 0 0">Start typing the product name above — any similar saved items &amp; photos will appear here so you can check before creating a new one.</p>
+          <p class="mut small-hint" id="name-match-empty" style="margin:6px 0 0">Enter a product code (optional) or product name above — any matching saved items &amp; photos will appear here before you create a new one.</p>
         </div>
 
         <div class="step-nav">
@@ -174,17 +186,6 @@
           <div class="dup-warn" id="sku-dup-warn" hidden role="status" style="margin-top:-4px;margin-bottom:10px">
             <span id="sku-dup-text"></span>
             <button type="button" class="btn-sm" id="btn-open-dup">Open existing</button>
-          </div>
-
-          <div class="field blitz-hide">
-            <label for="f-barcode">Barcode / UPC / EAN</label>
-            <div class="row-inline">
-              <input id="f-barcode" placeholder="Optional barcode" autocomplete="off">
-              <label class="btn" id="lbl-scan">
-                📷 Scan
-                <input type="file" id="in-scan" accept="image/*" capture="environment" hidden>
-              </label>
-            </div>
           </div>
 
           <details class="more-details blitz-hide" id="more-details">
@@ -283,7 +284,7 @@
             <div class="preset-bar">
               <div class="chips" id="preset-tabs"></div>
             </div>
-            <p class="mut small-hint">Tap a size to add +1 to stock (tagged with your active shelf/row above):</p>
+            <p class="mut small-hint" id="size-shelf-hint">Tap a size to add +1 on your active shelf/row above. Switch shelf above or tap <strong>＋ Shelf</strong> on any size row to put the same size on another shelf/row.</p>
             <div class="size-grid" id="size-grid"></div>
 
             <div class="divider-label">Custom size</div>
@@ -293,6 +294,9 @@
               <input id="f-custom-qty" class="qty-in" inputmode="numeric" value="1" aria-label="Quantity">
               <button type="button" class="btn-sq" id="cs-plus" aria-label="More">+</button>
               <button type="button" class="btn btn-primary" id="btn-add-size">Add</button>
+            </div>
+            <div class="row-inline" style="margin-top:6px">
+              <input id="f-custom-loc" list="dl-locs" placeholder="📍 Shelf / row for custom size (defaults to active shelf)" autocomplete="off" aria-label="Shelf and row for custom size">
             </div>
 
             <div class="selected-sizes" id="selected-sizes"></div>
@@ -368,6 +372,9 @@
             <option value="stock-asc">Lowest stock</option>
             <option value="price-desc">Highest price</option>
           </select>
+        </div>
+        <div class="row-inline" style="margin-top:8px">
+          <button type="button" class="btn btn-full" id="btn-find-dups">🔍 Compare &amp; Match Existing Products</button>
         </div>
       </div>
 
@@ -635,6 +642,35 @@
         <button type="submit" class="btn btn-primary">Save Category</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Compare & Merge Existing Products Modal -->
+  <dialog id="dlg-dups" class="modal modal-sheet" closedby="any" aria-labelledby="dlg-dups-title">
+    <div class="modal-head">
+      <div>
+        <h1 id="dlg-dups-title" class="modal-title">Compare &amp; Match Products</h1>
+        <p class="mut small-hint" id="dups-summary" style="margin:2px 0 0">Scanning names, barcodes &amp; photos…</p>
+      </div>
+      <button type="button" class="icon-btn" id="btn-dups-close" aria-label="Close">✕</button>
+    </div>
+
+    <div id="dups-list" class="dups-list"></div>
+
+    <details class="more-details" id="manual-merge-box" style="margin-top:12px">
+      <summary>Manual Compare &amp; Merge (pick any 2 products)</summary>
+      <div class="more-body">
+        <div class="field">
+          <label for="mm-keep">Keep this product (Product A)</label>
+          <select id="mm-keep"></select>
+        </div>
+        <div class="field">
+          <label for="mm-drop">Merge this into A (Product B — stock, shelves &amp; photos combined)</label>
+          <select id="mm-drop"></select>
+        </div>
+        <div id="mm-preview" class="dup-pair" hidden style="margin-bottom:8px"></div>
+        <button type="button" class="btn btn-primary btn-full" id="btn-mm-merge">⇄ Merge Product B into Product A</button>
+      </div>
+    </details>
   </dialog>
 
   <!-- Product Multi-Photo Preview Modal (Inspect Existing Before Creating) -->
