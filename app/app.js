@@ -426,6 +426,8 @@
   let previewFromInventory = false;
   let previewSku = null;
   let fullImgIndex = 0;
+  let pendingImport = null;
+  let impPreviewUrls = [];
   const imgSigCache = new WeakMap();
   let dismissedDupPairs = new Set();
 
@@ -731,11 +733,28 @@
     return rawBlob;
   }
 
+  function normCode(s) {
+    return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  }
+
+  function codesMatchExact(a, b) {
+    const ca = normCode(a), cb = normCode(b);
+    if (!ca || !cb) return false;
+    if (ca === cb) return true;
+    if (/^\d+$/.test(ca) && /^\d+$/.test(cb)) {
+      const sa = ca.replace(/^0+/, ''), sb = cb.replace(/^0+/, '');
+      return Boolean(sa && sa === sb);
+    }
+    return false;
+  }
+
   async function decodeBarcodeFromFile(file) {
+    let safeBlob = file;
+    try { safeBlob = await readFileBytesSafe(file); } catch (e) {}
     // 1. Try native BarcodeDetector first if available (instant)
     if ('BarcodeDetector' in window) {
       try {
-        const bm = await createImageBitmap(file);
+        const bm = await createImageBitmap(safeBlob);
         const res = await new BarcodeDetector().detect(bm);
         if (bm.close) bm.close();
         if (res && res[0] && res[0].rawValue) return res[0].rawValue.trim();
@@ -754,7 +773,7 @@
           Z.BarcodeFormat.CODE_128, Z.BarcodeFormat.CODE_39,
           Z.BarcodeFormat.QR_CODE
         ]);
-        url = URL.createObjectURL(await shrinkPhoto(file));
+        url = URL.createObjectURL(await shrinkPhoto(safeBlob));
         const result = await new Z.BrowserMultiFormatReader(hints).decodeFromImageUrl(url);
         return result && result.getText ? result.getText().trim() : null;
       } catch (e) {
@@ -944,87 +963,125 @@
     });
   }
 
+  function renderMatchCardHtml(p, { codeMatched = false, exactCode = false } = {}) {
+    const u = thumbFor(p);
+    const t = typeOf(p.type);
+    const qty = productUnits(p);
+    const phCount = allPhotosOf(p).length;
+    const loc = p.location || ((p.variants || []).find((v) => v.location)?.location) || '';
+    return `<button type="button" class="match-card" data-prev-sku="${esc(p.sku)}">
+      <div class="match-img">${u ? `<img class="match-img" src="${u}" alt="" loading="lazy">` : t.icon}</div>
+      <div class="match-meta">
+        ${codeMatched ? `<span class="match-code-badge">${exactCode ? '🎯 Exact' : '🎯 Code'}: ${esc(p.barcode || p.sku)}</span>` : ''}
+        <strong>${esc(p.name)}</strong>
+        <span>${!codeMatched && p.barcode ? `🏷️ ${esc(p.barcode)} · ` : ''}${qty} ${qty === 1 ? t.unit : t.units} · 📷${phCount}${loc ? ' · ' + esc(loc) : ''}</span>
+      </div>
+    </button>`;
+  }
+
   function renderNameMatches() {
+    const codeBox = $('#code-match-box');
+    const codeGrid = $('#code-match-grid');
+    const codeTitle = $('#code-match-title');
     const box = $('#name-match-box');
     const emptyHint = $('#name-match-empty');
+
     const codeRaw = (cur.barcode || '').trim();
     const codeQ = codeRaw.toLowerCase();
+    const codeNorm = normCode(codeRaw);
     const nameRaw = (cur.name || '').trim();
     const nameQ = nameRaw.toLowerCase();
     const nameTokens = nameQ.split(/\s+/).filter((t) => t.length >= 2);
-    const hasCode = codeQ.length >= 2;
+    const hasCode = codeQ.length >= 1;
     const hasName = nameTokens.length > 0;
 
-    if (!hasCode && !hasName) {
+    // 1. Live Code/Barcode matches right under #f-barcode (always visible above mobile keyboard!)
+    const codeMatches = [];
+    if (hasCode) {
+      for (const p of mem.values()) {
+        if (p.sku === cur.orig) continue;
+        const pCodeRaw = (p.barcode || '').trim();
+        const pCode = pCodeRaw.toLowerCase();
+        const pCodeNorm = normCode(pCodeRaw);
+        const pSku = (p.sku || '').trim().toLowerCase();
+        const pSkuNorm = normCode(p.sku);
+        const exact = (pCodeRaw && codesMatchExact(pCodeRaw, codeRaw)) || codesMatchExact(p.sku, codeRaw);
+        if (exact) {
+          codeMatches.push({ p, score: 100, exact: true });
+        } else if (codeNorm.length >= 2 && (
+          (pCode && pCode.includes(codeQ)) ||
+          (pCodeNorm && pCodeNorm.includes(codeNorm)) ||
+          pSku.includes(codeQ) ||
+          (pSkuNorm && pSkuNorm.includes(codeNorm))
+        )) {
+          codeMatches.push({ p, score: 75, exact: false });
+        } else if (codeQ.length >= 2 && (p.name || '').toLowerCase().includes(codeQ)) {
+          codeMatches.push({ p, score: 50, exact: false });
+        }
+      }
+      codeMatches.sort((a, b) => (b.score - a.score) || ((b.p.ts || 0) - (a.p.ts || 0)));
+    }
+
+    if (codeMatches.length) {
+      const shownCode = codeMatches.slice(0, 8);
+      const exactCnt = shownCode.filter((m) => m.exact).length;
+      codeBox.hidden = false;
+      codeTitle.textContent = exactCnt
+        ? `🎯 Exact code match (${exactCnt}) — tap photo to check`
+        : `🎯 ${shownCode.length} code match${shownCode.length === 1 ? '' : 'es'} — tap photo to check`;
+      codeGrid.innerHTML = shownCode.map((m) => renderMatchCardHtml(m.p, { codeMatched: true, exactCode: m.exact })).join('');
+    } else {
+      codeBox.hidden = true;
+      codeGrid.innerHTML = '';
+    }
+
+    // 2. Live Name matches below #f-name
+    if (!hasName) {
       box.hidden = true;
-      emptyHint.hidden = false;
-      emptyHint.textContent = mem.size
-        ? `Enter a product code/barcode (optional) or product name above — I'll check your ${mem.size} saved item${mem.size === 1 ? '' : 's'} & show photos before you create a duplicate.`
-        : 'Enter an optional product code, type the product name above, and tap Continue to Details.';
+      if (codeMatches.length) {
+        emptyHint.hidden = true;
+      } else {
+        emptyHint.hidden = false;
+        if (codeRaw.length >= 2) {
+          emptyHint.textContent = `✓ No existing products match code "${codeRaw}" — type the product name above to continue!`;
+        } else {
+          emptyHint.textContent = mem.size
+            ? `Enter a product code/barcode (optional) or product name above — I'll check your ${mem.size} saved item${mem.size === 1 ? '' : 's'} & show photos before you create a duplicate.`
+            : 'Enter an optional product code, type the product name above, and tap Continue to Details.';
+        }
+      }
       return;
     }
 
-    const scored = [];
+    const codeMatchSkus = new Set(codeMatches.map((m) => m.p.sku));
+    const nameMatches = [];
     for (const p of mem.values()) {
-      if (p.sku === cur.orig) continue;
-      let score = 0;
-      let codeMatched = false;
-      const pCode = (p.barcode || '').trim().toLowerCase();
-      const pSku = (p.sku || '').trim().toLowerCase();
+      if (p.sku === cur.orig || codeMatchSkus.has(p.sku)) continue;
       const hay = [p.name, p.brand, p.sku, p.barcode, p.category].join(' ').toLowerCase();
-
-      if (hasCode) {
-        if ((pCode && pCode === codeQ) || pSku === codeQ) {
-          score += 100;
-          codeMatched = true;
-        } else if ((pCode && pCode.includes(codeQ)) || pSku.includes(codeQ)) {
-          score += 75;
-          codeMatched = true;
-        } else if (hay.includes(codeQ)) {
-          score += 55;
-        }
-      }
-
-      if (hasName) {
-        if (p.name.trim().toLowerCase() === nameQ) score += 60;
-        else if (nameTokens.every((tk) => hay.includes(tk)) || hay.includes(nameQ)) score += 40;
-      }
-
-      if (score > 0) scored.push({ p, score, codeMatched });
+      let score = 0;
+      if (p.name.trim().toLowerCase() === nameQ) score = 60;
+      else if (nameTokens.every((tk) => hay.includes(tk)) || hay.includes(nameQ)) score = 40;
+      if (score > 0) nameMatches.push({ p, score });
     }
+    nameMatches.sort((a, b) => (b.score - a.score) || ((b.p.ts || 0) - (a.p.ts || 0)));
+    const shownName = nameMatches.slice(0, 12);
 
-    scored.sort((a, b) => (b.score - a.score) || ((b.p.ts || 0) - (a.p.ts || 0)));
-    const matches = scored.slice(0, 12);
-
-    if (!matches.length) {
+    if (!shownName.length) {
       box.hidden = true;
-      emptyHint.hidden = false;
-      const what = [codeRaw ? `code "${codeRaw}"` : '', nameRaw ? `"${nameRaw}"` : ''].filter(Boolean).join(' / ');
-      emptyHint.textContent = `✓ No existing products match ${what} — safe to continue as a new product!`;
+      if (codeMatches.length) {
+        emptyHint.hidden = true;
+      } else {
+        emptyHint.hidden = false;
+        const what = [codeRaw ? `code "${codeRaw}"` : '', nameRaw ? `"${nameRaw}"` : ''].filter(Boolean).join(' / ');
+        emptyHint.textContent = `✓ No existing products match ${what} — safe to continue as a new product!`;
+      }
       return;
     }
 
     emptyHint.hidden = true;
     box.hidden = false;
-    const exactCodeCount = matches.filter((m) => m.codeMatched).length;
-    $('#name-match-title').textContent = exactCodeCount
-      ? `🎯 ${exactCodeCount} code match${exactCodeCount === 1 ? '' : 'es'} (${matches.length} total) — tap a photo to check`
-      : `⚠ ${matches.length} existing match${matches.length === 1 ? '' : 'es'} — tap a photo to check`;
-    $('#name-match-grid').innerHTML = matches.map(({ p, codeMatched }) => {
-      const u = thumbFor(p);
-      const t = typeOf(p.type);
-      const qty = productUnits(p);
-      const phCount = allPhotosOf(p).length;
-      const loc = p.location || ((p.variants || []).find((v) => v.location)?.location) || '';
-      return `<button type="button" class="match-card" data-prev-sku="${esc(p.sku)}">
-        <div class="match-img">${u ? `<img class="match-img" src="${u}" alt="" loading="lazy">` : t.icon}</div>
-        <div class="match-meta">
-          ${codeMatched ? `<span class="match-code-badge">🎯 Code: ${esc(p.barcode || p.sku)}</span>` : ''}
-          <strong>${esc(p.name)}</strong>
-          <span>${!codeMatched && p.barcode ? `🏷️ ${esc(p.barcode)} · ` : ''}${qty} ${qty === 1 ? t.unit : t.units} · 📷${phCount}${loc ? ' · ' + esc(loc) : ''}</span>
-        </div>
-      </button>`;
-    }).join('');
+    $('#name-match-title').textContent = `⚠ ${shownName.length} similar name match${shownName.length === 1 ? '' : 'es'} — tap a photo to check`;
+    $('#name-match-grid').innerHTML = shownName.map(({ p }) => renderMatchCardHtml(p, { codeMatched: false })).join('');
   }
 
   function scrollTrackTo(trackEl, idx, instant = false) {
@@ -1294,7 +1351,7 @@
         const reasons = [];
         let score = 0;
 
-        if (a.barcode && b.barcode && a.barcode.trim().toLowerCase() === b.barcode.trim().toLowerCase()) {
+        if (a.barcode && b.barcode && codesMatchExact(a.barcode, b.barcode)) {
           reasons.push('Same Barcode');
           score = Math.max(score, 1.0);
         }
@@ -2727,33 +2784,136 @@
     return rows.filter((r) => r.some((x) => x.trim() !== ''));
   }
 
+  function shelvesOfProduct(p) {
+    return uniq([
+      ...(p.variants || []).flatMap((vr) => (vr.sizes || []).map((s) => (s.location || '').trim())),
+      ...(p.variants || []).map((vr) => (vr.location || p.location || '').trim()),
+      (p.location || '').trim()
+    ]);
+  }
+
+  function clearPendingImport() {
+    if (pendingImport) {
+      for (const it of pendingImport.items) {
+        if (it.thumbUrl) URL.revokeObjectURL(it.thumbUrl);
+      }
+      pendingImport = null;
+    }
+    impPreviewUrls.forEach((u) => URL.revokeObjectURL(u));
+    impPreviewUrls = [];
+  }
+
+  function findExistingConflict(rec) {
+    if (mem.has(rec.sku)) {
+      const ex = mem.get(rec.sku);
+      return { sku: ex.sku, type: 'sku', label: `Same SKU in inventory (${shelvesOfProduct(ex).join(', ') || 'no shelf'})` };
+    }
+    if (rec.barcode && rec.barcode.trim()) {
+      for (const ex of mem.values()) {
+        if (ex.barcode && codesMatchExact(ex.barcode, rec.barcode)) {
+          return { sku: ex.sku, type: 'barcode', label: `Same code in inventory: ${ex.name} (${shelvesOfProduct(ex).join(', ') || 'no shelf'})` };
+        }
+      }
+    }
+    const rName = (rec.name || '').trim().toLowerCase();
+    if (rName) {
+      for (const ex of mem.values()) {
+        if ((ex.name || '').trim().toLowerCase() === rName) {
+          return { sku: ex.sku, type: 'name', label: `Same name in inventory (${shelvesOfProduct(ex).join(', ') || 'no shelf'})` };
+        }
+      }
+    }
+    return null;
+  }
+
+  function getFilteredImportItems() {
+    if (!pendingImport) return [];
+    const q = ($('#imp-search').value || '').trim().toLowerCase();
+    const fs = $('#imp-shelf-filter').value;
+    return pendingImport.items.filter((it) => {
+      if (fs) {
+        const lowerShelves = it.shelves.map((s) => s.toLowerCase());
+        if (fs === '__none__') {
+          if (lowerShelves.length > 0) return false;
+        } else if (fs.startsWith('group:')) {
+          const grp = fs.slice(6);
+          if (!lowerShelves.some((s) => s === grp || s.startsWith(grp + ' · '))) return false;
+        } else {
+          if (!lowerShelves.includes(fs)) return false;
+        }
+      }
+      if (!q) return true;
+      const p = it.rec;
+      const hay = [
+        p.name, p.sku, p.barcode, p.brand, p.category,
+        ...it.shelves,
+        ...(p.variants || []).map((v) => v.color)
+      ].join(' ').toLowerCase();
+      return hay.includes(q);
+    });
+  }
+
+  function renderSelectiveImportList() {
+    if (!pendingImport) return;
+    const total = pendingImport.items.length;
+    const selectedTotal = pendingImport.items.filter((it) => it.selected).length;
+    const visible = getFilteredImportItems();
+    const conflicts = pendingImport.items.filter((it) => it.conflict).length;
+
+    $('#imp-summary').textContent = `${total} product${total === 1 ? '' : 's'} in ZIP · ${selectedTotal} selected${conflicts ? ` (${conflicts} already in inventory — unchecked by default)` : ''}`;
+    const runBtn = $('#btn-imp-run');
+    runBtn.disabled = selectedTotal === 0;
+    runBtn.textContent = selectedTotal
+      ? `📥 Import ${selectedTotal} Selected Product${selectedTotal === 1 ? '' : 's'}`
+      : 'Select at least 1 product';
+
+    if (!visible.length) {
+      $('#imp-list').innerHTML = '<div class="empty-state" style="padding:18px">No ZIP products match this filter.</div>';
+      return;
+    }
+
+    $('#imp-list').innerHTML = visible.map((it) => {
+      const p = it.rec;
+      const t = typeOf(p.type);
+      const qty = productUnits(p);
+      const phCount = allPhotosOf(p).length;
+      const unitLbl = qty === 1 ? t.unit : t.units;
+      const meta = [p.barcode ? `Code ${p.barcode}` : '', p.sku, p.brand || p.category || t.label].filter(Boolean).join(' · ');
+      const shelfTags = it.shelves.map((s) => `<span class="tag tag-shelf">📍 ${esc(s)}</span>`).join('');
+      const conflictTag = it.conflict
+        ? `<span class="tag tag-zero">⚠ ${esc(it.conflict.label)}</span>`
+        : `<span class="tag tag-stock">✨ New</span>`;
+      return `<div class="imp-row ${it.selected ? 'sel' : ''}" data-imp-row="${it.id}">
+        <input type="checkbox" class="imp-chk" data-imp-chk="${it.id}" ${it.selected ? 'checked' : ''} aria-label="Select ${esc(p.name)}">
+        <button type="button" class="imp-thumb" data-imp-prev="${it.id}" title="Tap to inspect photos (${phCount})">
+          ${it.thumbUrl ? `<img src="${it.thumbUrl}" alt="" loading="lazy">` : t.icon}
+        </button>
+        <div class="imp-info" data-imp-toggle="${it.id}">
+          <div class="imp-name">${esc(p.name)}</div>
+          <div class="imp-meta">${esc(meta)}</div>
+          <div class="imp-tags">
+            ${conflictTag}
+            <span class="tag">${qty} ${unitLbl}</span>
+            <span class="tag">📷 ${phCount}</span>
+            ${shelfTags}
+          </div>
+        </div>
+      </div>`;
+    }).join('');
+  }
+
   async function importZipFile(file) {
     if (!window.JSZip) return showToast('ZIP library not loaded.');
     showToast('Reading backup ZIP…', 6000);
     try {
       const z = await window.JSZip.loadAsync(file);
-      let imported = 0;
+      const parsedRecs = [];
+      let zipTaxonomy = null;
 
       const backupEntry = z.file('backup.json');
       if (backupEntry) {
         const data = JSON.parse(await backupEntry.async('string'));
-        if (data.customTaxonomy) {
-          for (const ct of (data.customTaxonomy.types || [])) {
-            if (ct && ct.id && !BUILTIN_TYPES.has(ct.id) && !customTaxonomy.types.some((x) => x.id === ct.id)) {
-              customTaxonomy.types.push(ct);
-            }
-          }
-          for (const [tid, list] of Object.entries(data.customTaxonomy.cats || {})) {
-            if (!Array.isArray(list)) continue;
-            if (!Array.isArray(customTaxonomy.cats[tid])) customTaxonomy.cats[tid] = [];
-            for (const c of list) {
-              if (!customTaxonomy.cats[tid].some((x) => x.toLowerCase() === String(c).toLowerCase())) {
-                customTaxonomy.cats[tid].push(c);
-              }
-            }
-          }
-          saveTaxonomy();
-        }
+        if (data.customTaxonomy) zipTaxonomy = data.customTaxonomy;
         for (const bp of (data.products || [])) {
           const variants = [];
           for (const bv of (bp.variants || [])) {
@@ -2771,9 +2931,7 @@
               aiSlots: Array.isArray(bv.aiSlots) ? bv.aiSlots : []
             });
           }
-          const rec = normalizeRecord({ ...bp, variants });
-          await dbPut(rec);
-          imported++;
+          parsedRecs.push(normalizeRecord({ ...bp, variants }));
         }
       } else if (z.file('inventory.csv')) {
         // Legacy Shoe Stock ZIP import!
@@ -2793,6 +2951,7 @@
           const name = (row[iName] || '').trim();
           if (!name) continue;
           const sku = (iSku >= 0 && row[iSku] ? row[iSku].trim() : cleanCode(name)) || nextAutoSku('shoes');
+          const rowLoc = iLoc >= 0 ? (row[iLoc] || '').trim() : '';
           let rec = byKey.get(sku);
           if (!rec) {
             const cat = iCat >= 0 ? (row[iCat] || '').trim() : '';
@@ -2806,7 +2965,7 @@
               barcode: iBarcode >= 0 ? (row[iBarcode] || '').trim() : '',
               price: iPrice >= 0 ? (row[iPrice] || '').trim() : '',
               costPrice: iCost >= 0 ? (row[iCost] || '').trim() : '',
-              location: iLoc >= 0 ? (row[iLoc] || '').trim() : '',
+              location: rowLoc,
               notes: iNotes >= 0 ? (row[iNotes] || '').trim() : '',
               gender: '', material: '', condition: '',
               variants: []
@@ -2816,13 +2975,13 @@
           const color = iColor >= 0 ? (row[iColor] || '').trim() : '';
           let vr = rec.variants.find((x) => x.color.toLowerCase() === color.toLowerCase());
           if (!vr) {
-            vr = { color, qty: 0, sizes: [], photos: {} };
+            vr = { color, location: rowLoc, qty: 0, sizes: [], photos: {} };
             rec.variants.push(vr);
           }
           const sz = iSize >= 0 ? (row[iSize] || '').trim() : '';
           const q = iQty >= 0 ? Math.max(0, parseInt(row[iQty], 10) || 0) : 0;
           if (sz && sz.toLowerCase() !== 'one size') {
-            vr.sizes.push({ size: sz, qty: q });
+            vr.sizes.push({ size: sz, qty: q, location: rowLoc });
           } else {
             vr.qty += q;
           }
@@ -2844,21 +3003,191 @@
               }
             }
           }
-          await dbPut(normalizeRecord(rec));
-          imported++;
+          parsedRecs.push(normalizeRecord(rec));
         }
       } else {
         return showToast('ZIP does not contain backup.json or inventory.csv.');
       }
 
-      renderCapture();
-      renderInventory();
-      $('#dlg-settings').close();
-      showToast(`Imported ${imported} product${imported === 1 ? '' : 's'} successfully!`);
+      if (!parsedRecs.length) return showToast('No products found inside that ZIP.');
+
+      clearPendingImport();
+      const items = parsedRecs.map((rec, idx) => {
+        const first = allPhotosOf(rec)[0];
+        const thumbUrl = first ? URL.createObjectURL(first.blob) : '';
+        const shelves = shelvesOfProduct(rec);
+        const conflict = findExistingConflict(rec);
+        return {
+          id: idx,
+          rec,
+          shelves,
+          thumbUrl,
+          conflict,
+          // Default to selecting only NEW products so existing re-shot shelves stay safe!
+          selected: !conflict
+        };
+      });
+      pendingImport = { taxonomy: zipTaxonomy, items };
+
+      // Populate Shelf filter dropdown from ZIP items
+      const exactShelves = uniq(items.flatMap((it) => it.shelves)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+      const shelfGroups = uniq(exactShelves.filter((s) => s.includes(' · ')).map((s) => s.split(' · ')[0].trim()))
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+      const hasNone = items.some((it) => it.shelves.length === 0);
+      $('#imp-shelf-filter').innerHTML = '<option value="">All shelves in ZIP</option>' +
+        shelfGroups.map((g) => `<option value="group:${esc(g.toLowerCase())}">All of ${esc(g)} (all rows)</option>`).join('') +
+        exactShelves.map((s) => `<option value="${esc(s.toLowerCase())}">📍 ${esc(s)}</option>`).join('') +
+        (hasNone ? '<option value="__none__">(No shelf set)</option>' : '');
+      $('#imp-search').value = '';
+      $('#imp-conflict-mode').value = 'skip';
+
+      if ($('#dlg-settings').open) $('#dlg-settings').close();
+      renderSelectiveImportList();
+      $('#dlg-import-zip').showModal();
     } catch (e) {
       console.error(e);
       showToast('Could not read that ZIP file.');
     }
+  }
+
+  async function commitSelectiveImport() {
+    if (!pendingImport) return;
+    const chosen = pendingImport.items.filter((it) => it.selected);
+    if (!chosen.length) return showToast('Select at least 1 product to import.');
+    const mode = $('#imp-conflict-mode').value || 'skip';
+
+    // Apply custom types & categories from ZIP if present
+    if (pendingImport.taxonomy) {
+      let taxChanged = false;
+      for (const ct of (pendingImport.taxonomy.types || [])) {
+        if (ct && ct.id && !BUILTIN_TYPES.has(ct.id) && !customTaxonomy.types.some((x) => x.id === ct.id)) {
+          customTaxonomy.types.push(ct);
+          taxChanged = true;
+        }
+      }
+      for (const [tid, list] of Object.entries(pendingImport.taxonomy.cats || {})) {
+        if (!Array.isArray(list)) continue;
+        if (!Array.isArray(customTaxonomy.cats[tid])) customTaxonomy.cats[tid] = [];
+        for (const c of list) {
+          if (!customTaxonomy.cats[tid].some((x) => x.toLowerCase() === String(c).toLowerCase())) {
+            customTaxonomy.cats[tid].push(c);
+            taxChanged = true;
+          }
+        }
+      }
+      if (taxChanged) saveTaxonomy();
+    }
+
+    let imported = 0, merged = 0, skipped = 0;
+    for (const it of chosen) {
+      const rec = normalizeRecord({ ...it.rec, ts: Date.now() });
+      const existingBySku = mem.get(rec.sku);
+      const conflictTarget = existingBySku || (it.conflict && mem.get(it.conflict.sku)) || null;
+
+      if (conflictTarget && mode === 'skip' && existingBySku) {
+        skipped++;
+        continue;
+      }
+
+      if (conflictTarget && mode === 'merge') {
+        // Combine ZIP stock, shelves & missing photos into existing record
+        const keep = conflictTarget;
+        const combined = {
+          ...keep,
+          ts: Date.now(),
+          category: keep.category || rec.category,
+          brand: keep.brand || rec.brand,
+          price: keep.price || rec.price,
+          costPrice: keep.costPrice || rec.costPrice,
+          location: keep.location || rec.location,
+          barcode: keep.barcode || rec.barcode,
+          gender: keep.gender || rec.gender,
+          material: keep.material || rec.material,
+          condition: keep.condition || rec.condition,
+          notes: keep.notes && rec.notes && keep.notes !== rec.notes ? `${keep.notes} | ${rec.notes}` : (keep.notes || rec.notes),
+          variants: keep.variants.map((v) => ({
+            ...v,
+            sizes: (v.sizes || []).map((s) => ({ ...s })),
+            photos: { ...(v.photos || {}) },
+            photoUrls: { ...(v.photoUrls || {}) },
+            photoDocIds: { ...(v.photoDocIds || {}) },
+            aiSlots: Array.isArray(v.aiSlots) ? [...v.aiSlots] : []
+          }))
+        };
+        for (const dv of (rec.variants || [])) {
+          const dColor = (dv.color || '').trim();
+          const dLoc = (dv.location || rec.location || '').trim();
+          const matchVar = combined.variants.find((kv) => (kv.color || '').trim().toLowerCase() === dColor.toLowerCase());
+          if (matchVar) {
+            const kvBaseLoc = (matchVar.location || keep.location || '').trim();
+            if (combined.sizeMode === 'onesize' && rec.sizeMode === 'onesize') {
+              matchVar.qty = (Number(matchVar.qty) || 0) + (Number(dv.qty) || 0);
+              if (dLoc && kvBaseLoc && !kvBaseLoc.toLowerCase().includes(dLoc.toLowerCase())) matchVar.location = `${kvBaseLoc}, ${dLoc}`;
+              else if (!kvBaseLoc && dLoc) matchVar.location = dLoc;
+            } else {
+              if (combined.sizeMode !== 'sized') {
+                combined.sizeMode = 'sized';
+                if (matchVar.qty > 0 && !matchVar.sizes.length) matchVar.sizes.push({ size: 'One Size', qty: matchVar.qty, location: kvBaseLoc });
+              }
+              const dSizes = (dv.sizes && dv.sizes.length) ? dv.sizes : (dv.qty > 0 ? [{ size: 'One Size', qty: dv.qty, location: dLoc }] : []);
+              for (const ds of dSizes) {
+                const sLoc = (ds.location || dLoc || '').trim();
+                const ex = matchVar.sizes.find((ks) =>
+                  ks.size.toLowerCase() === ds.size.toLowerCase() &&
+                  (ks.location || kvBaseLoc || '').trim().toLowerCase() === sLoc.toLowerCase()
+                );
+                if (ex) {
+                  ex.qty += (Number(ds.qty) || 0);
+                  if (!ex.location && sLoc) ex.location = sLoc;
+                } else {
+                  matchVar.sizes.push({ size: ds.size, qty: Number(ds.qty) || 0, location: sLoc });
+                }
+              }
+              sortSizes(matchVar.sizes);
+              matchVar.qty = matchVar.sizes.reduce((acc, s) => acc + s.qty, 0);
+            }
+            for (const [slotId, blob] of Object.entries(dv.photos || {})) {
+              if (!blob || slotId === 'cover') continue;
+              const targetSlot = !matchVar.photos[slotId] ? slotId : nextExtraSlotId(matchVar);
+              matchVar.photos[targetSlot] = blob;
+            }
+          } else {
+            combined.variants.push({
+              color: dColor || 'Variant',
+              location: dLoc,
+              qty: dv.qty != null ? Number(dv.qty) : 0,
+              sizes: (dv.sizes || []).map((s) => ({ size: s.size, qty: Number(s.qty) || 0, location: (s.location || '').trim() })),
+              photos: { ...(dv.photos || {}) },
+              photoUrls: {},
+              photoDocIds: {},
+              thumbDataUrl: '',
+              aiSlots: Array.isArray(dv.aiSlots) ? [...dv.aiSlots] : []
+            });
+          }
+        }
+        await dbPut(combined);
+        merged++;
+        continue;
+      }
+
+      if (existingBySku && mode === 'copy') {
+        rec.sku = nextAutoSku(rec.type, null, rec.name);
+      }
+
+      await dbPut(rec);
+      imported++;
+    }
+
+    $('#dlg-import-zip').close();
+    clearPendingImport();
+    renderCapture();
+    renderInventory();
+
+    const parts = [];
+    if (imported) parts.push(`${imported} imported`);
+    if (merged) parts.push(`${merged} merged`);
+    if (skipped) parts.push(`${skipped} skipped (already existed)`);
+    showToast(`ZIP import done: ${parts.join(', ') || 'no changes'}.`, 5000);
   }
 
   /* ==================== EVENT WIRING ==================== */
@@ -2952,6 +3281,11 @@
     $('#btn-step4-back').addEventListener('click', () => setCaptureStep(3));
     $('#btn-clear-s1').addEventListener('click', () => $('#btn-clear').click());
 
+    $('#code-match-grid').addEventListener('click', (e) => {
+      const card = e.target.closest('[data-prev-sku]');
+      if (card) openProductPreview(card.dataset.prevSku);
+    });
+    $('#btn-code-browse-all').addEventListener('click', () => $('#btn-match-photo').click());
     $('#name-match-grid').addEventListener('click', (e) => {
       const card = e.target.closest('[data-prev-sku]');
       if (card) openProductPreview(card.dataset.prevSku);
@@ -3062,6 +3396,10 @@
       if (prevDlg.open && previewPhotos.length) {
         updatePreviewSlideUI(fullImgIndex, { announce: false });
         scrollTrackTo(prevTrack, fullImgIndex, true);
+      } else if (impPreviewUrls.length) {
+        impPreviewUrls.forEach((u) => URL.revokeObjectURL(u));
+        impPreviewUrls = [];
+        previewPhotos = [];
       }
     });
 
@@ -3348,6 +3686,17 @@
     $('#f-barcode').addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.isComposing) {
         e.preventDefault();
+        const codeRaw = (cur.barcode || '').trim();
+        if (codeRaw) {
+          const exact = [...mem.values()].find((p) =>
+            p.sku !== cur.orig &&
+            ((p.barcode && codesMatchExact(p.barcode, codeRaw)) || codesMatchExact(p.sku, codeRaw))
+          );
+          if (exact && !cur.name.trim()) {
+            openProductPreview(exact.sku);
+            return;
+          }
+        }
         $('#f-name').focus();
       }
     });
@@ -3395,7 +3744,7 @@
         markDirty();
         const existing = [...mem.values()].find((p) =>
           p.sku !== cur.orig &&
-          ((p.barcode || '').trim().toLowerCase() === cleanScanned.toLowerCase() || p.sku.toLowerCase() === cleanScanned.toLowerCase())
+          ((p.barcode && codesMatchExact(p.barcode, cleanScanned)) || codesMatchExact(p.sku, cleanScanned))
         );
         if (existing) {
           showToast(`Code "${cleanScanned}" matches "${existing.name}" — check photos below.`);
@@ -3973,20 +4322,26 @@
     });
 
     $('#in-scan-find').addEventListener('change', async (e) => {
-      const file = e.target.files && e.target.files[0];
-      e.target.value = '';
+      const inputEl = e.target;
+      const file = inputEl.files && inputEl.files[0];
       if (!file) return;
       showToast('Scanning barcode…', 4000);
-      const code = await decodeBarcodeFromFile(file);
-      if (!code) return showToast('No barcode detected.');
-      const match = [...mem.values()].find((p) => p.barcode === code || p.sku.toLowerCase() === code.toLowerCase());
-      if (match) {
-        openForEdit(match.sku);
-        showToast(`Found "${match.name}"`);
-      } else {
-        $('#inv-search').value = code;
-        renderInventory();
-        showToast(`No product matches barcode "${code}".`);
+      try {
+        const code = await decodeBarcodeFromFile(file);
+        if (!code) return showToast('No barcode detected.');
+        const match = [...mem.values()].find((p) =>
+          (p.barcode && codesMatchExact(p.barcode, code)) || codesMatchExact(p.sku, code)
+        );
+        if (match) {
+          openProductPreview(match.sku, { fromInventory: true });
+          showToast(`Found "${match.name}"`);
+        } else {
+          $('#inv-search').value = code;
+          renderInventory();
+          showToast(`No product matches barcode "${code}".`);
+        }
+      } finally {
+        try { inputEl.value = ''; } catch (e2) {}
       }
     });
 
@@ -4082,12 +4437,84 @@
       saveSettings();
     });
 
-    $('#in-import-zip').addEventListener('change', async (e) => {
-      const f = e.target.files && e.target.files[0];
-      e.target.value = '';
-      if (!f) return;
-      await importZipFile(f);
+    // Selective ZIP Import modal events (works from both Settings & Inventory tab)
+    for (const sel of ['#in-import-zip', '#in-import-zip-inv']) {
+      $(sel).addEventListener('change', async (e) => {
+        const inputEl = e.target;
+        const f = inputEl.files && inputEl.files[0];
+        if (!f) return;
+        try {
+          await importZipFile(f);
+        } finally {
+          try { inputEl.value = ''; } catch (e2) {}
+        }
+      });
+    }
+
+    const impDlg = $('#dlg-import-zip');
+    impDlg.addEventListener('close', () => {
+      clearPendingImport();
     });
+    $('#btn-imp-close').addEventListener('click', () => impDlg.close());
+    $('#btn-imp-cancel').addEventListener('click', () => impDlg.close());
+    $('#imp-search').addEventListener('input', renderSelectiveImportList);
+    $('#imp-shelf-filter').addEventListener('change', renderSelectiveImportList);
+    $('#btn-imp-sel-shown').addEventListener('click', () => {
+      for (const it of getFilteredImportItems()) it.selected = true;
+      renderSelectiveImportList();
+    });
+    $('#btn-imp-clr-shown').addEventListener('click', () => {
+      for (const it of getFilteredImportItems()) it.selected = false;
+      renderSelectiveImportList();
+    });
+    $('#btn-imp-only-new').addEventListener('click', () => {
+      if (!pendingImport) return;
+      for (const it of pendingImport.items) it.selected = !it.conflict;
+      renderSelectiveImportList();
+    });
+    $('#imp-list').addEventListener('change', (e) => {
+      const chk = e.target.closest('[data-imp-chk]');
+      if (!chk || !pendingImport) return;
+      const it = pendingImport.items.find((x) => x.id === Number(chk.dataset.impChk));
+      if (it) {
+        it.selected = chk.checked;
+        renderSelectiveImportList();
+      }
+    });
+    $('#imp-list').addEventListener('click', (e) => {
+      if (!pendingImport) return;
+      const prevBtn = e.target.closest('[data-imp-prev]');
+      if (prevBtn) {
+        const it = pendingImport.items.find((x) => x.id === Number(prevBtn.dataset.impPrev));
+        if (!it) return;
+        const phList = [];
+        impPreviewUrls.forEach((u) => URL.revokeObjectURL(u));
+        impPreviewUrls = [];
+        for (const v of (it.rec.variants || [])) {
+          for (const slotId of slotOrderFor(it.rec, v)) {
+            if (v.photos && v.photos[slotId]) {
+              const u = URL.createObjectURL(v.photos[slotId]);
+              impPreviewUrls.push(u);
+              const lbl = [it.rec.name, v.color, slotLabel(it.rec.type, slotId)].filter(Boolean).join(' · ');
+              phList.push({ url: u, label: lbl });
+            }
+          }
+        }
+        if (!phList.length) return showToast('No photos saved for this item in the ZIP.');
+        previewPhotos = phList;
+        openFullImgViewer(0);
+        return;
+      }
+      const toggleBox = e.target.closest('[data-imp-toggle]');
+      if (toggleBox) {
+        const it = pendingImport.items.find((x) => x.id === Number(toggleBox.dataset.impToggle));
+        if (it) {
+          it.selected = !it.selected;
+          renderSelectiveImportList();
+        }
+      }
+    });
+    $('#btn-imp-run').addEventListener('click', commitSelectiveImport);
 
     $('#btn-wipe-all').addEventListener('click', async () => {
       if (!mem.size) return showToast('Inventory is already empty.');
@@ -4161,7 +4588,10 @@
       await dbPut(rec, true);
       renderHeaderStats();
       if (activeTab === 'inventory') renderInventory();
-      else renderSkuDuplicateWarning();
+      else {
+        renderSkuDuplicateWarning();
+        renderNameMatches();
+      }
     },
     applyRemoteDelete: async (sku) => {
       if (!mem.has(sku)) return;

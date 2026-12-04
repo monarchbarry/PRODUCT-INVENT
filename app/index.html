@@ -113,6 +113,15 @@
             <span id="code-hint" class="mut small-hint">Type or scan the item's code first to check if it already exists, or skip straight to Product name.</span>
           </div>
 
+          <!-- Instant Code/Barcode Match Strip (right under Code so mobile keyboard never hides it!) -->
+          <div class="code-match-box" id="code-match-box" hidden>
+            <div class="sec-head" style="margin-bottom:6px">
+              <span class="code-banner-lbl" id="code-match-title">🎯 Code match found — tap to preview photos</span>
+              <button type="button" class="btn-link-ac" id="btn-code-browse-all">Browse all</button>
+            </div>
+            <div class="match-grid match-grid-inline" id="code-match-grid"></div>
+          </div>
+
           <div class="field">
             <label for="f-name" id="lbl-name">Product name <span class="req">*</span></label>
             <input id="f-name" placeholder="Type product name, e.g. Anax Lace-Up, Silk Tie…" autocomplete="off" enterkeyhint="next" required>
@@ -390,6 +399,10 @@
             <button type="button" class="btn" id="btn-exp-csv">📊 Excel / Sheets CSV</button>
             <button type="button" class="btn" id="btn-exp-woo">🛒 WooCommerce CSV</button>
           </div>
+          <label class="btn btn-full" id="lbl-import-zip-inv">
+            📥 Selective Import from ZIP (Pick Products / Shelves)
+            <input type="file" id="in-import-zip-inv" accept=".zip,application/zip,application/octet-stream" hidden>
+          </label>
         </div>
         <p class="mut small-hint" style="margin-top:8px">
           ZIP includes <code>inventory.csv</code>, <code>woocommerce.csv</code>, <code>backup.json</code> (for restoring onto any phone), and organized <code>photos/</code>.
@@ -464,10 +477,10 @@
 
     <div class="set-sec">
       <h3>Backup &amp; Restore</h3>
-      <p class="mut small-hint">Import a Stock Studio ZIP or an older Shoe Stock ZIP to restore products &amp; photos onto this device.</p>
+      <p class="mut small-hint">Open a Stock Studio ZIP or older Shoe Stock ZIP to selectively pick which products or shelves to import.</p>
       <div class="row-inline">
         <label class="btn btn-primary btn-full">
-          📥 Import / Restore ZIP
+          📥 Selective Import / Restore ZIP
           <input type="file" id="in-import-zip" accept=".zip,application/zip,application/octet-stream" hidden>
         </label>
       </div>
@@ -647,6 +660,46 @@
         <button type="submit" class="btn btn-primary">Save Category</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Selective ZIP Import Picker Modal -->
+  <dialog id="dlg-import-zip" class="modal modal-sheet" closedby="any" aria-labelledby="dlg-imp-title">
+    <div class="modal-head">
+      <div style="min-width:0">
+        <h1 id="dlg-imp-title" class="modal-title">Selective ZIP Import</h1>
+        <p class="mut small-hint" id="imp-summary" style="margin:2px 0 0">Choose which products to import — tap any photo to inspect.</p>
+      </div>
+      <button type="button" class="icon-btn" id="btn-imp-close" aria-label="Close">✕</button>
+    </div>
+
+    <div class="imp-filters">
+      <input id="imp-search" type="search" placeholder="Search ZIP by name, code, shelf, brand…" aria-label="Search products in ZIP">
+      <select id="imp-shelf-filter" aria-label="Filter ZIP products by shelf">
+        <option value="">All shelves in ZIP</option>
+      </select>
+      <div class="imp-quick-bar">
+        <button type="button" class="chip-mini" id="btn-imp-sel-shown">✓ Select Shown</button>
+        <button type="button" class="chip-mini" id="btn-imp-clr-shown">✕ Clear Shown</button>
+        <button type="button" class="chip-mini" id="btn-imp-only-new">✨ Only New</button>
+      </div>
+    </div>
+
+    <div id="imp-list" class="imp-list"></div>
+
+    <div class="field" style="margin-top:10px;margin-bottom:10px">
+      <label for="imp-conflict-mode">If a selected item already exists in your inventory:</label>
+      <select id="imp-conflict-mode">
+        <option value="skip">Skip existing SKUs (safest — keeps your new items untouched)</option>
+        <option value="merge">Merge stock, shelves &amp; missing photos into existing</option>
+        <option value="copy">Import as new copy (assign a fresh SKU)</option>
+        <option value="overwrite">Replace existing product with ZIP version</option>
+      </select>
+    </div>
+
+    <div class="modal-actions">
+      <button type="button" class="btn" id="btn-imp-cancel">Cancel</button>
+      <button type="button" class="btn btn-primary" id="btn-imp-run" style="flex:1">📥 Import Selected</button>
+    </div>
   </dialog>
 
   <!-- Compare & Merge Existing Products Modal -->
