@@ -68,6 +68,17 @@
         </div>
       </div>
 
+      <div class="zip-review-banner" id="zip-review-banner" hidden>
+        <div style="min-width:0">
+          <strong id="zip-banner-title">📥 ZIP Import Queue</strong>
+          <div class="mut" id="zip-banner-sub"></div>
+        </div>
+        <div class="edit-banner-actions">
+          <button type="button" class="btn-sm" id="btn-zip-open-modal">📋 ZIP List</button>
+          <button type="button" class="btn-sm" id="btn-zip-skip-next" hidden>Skip → Next</button>
+        </div>
+      </div>
+
       <!-- Sticky Store Shelf + Row Bar & Fast Blitz Toggle -->
       <div class="card blitz-card" id="blitz-card">
         <div class="sec-head" style="margin-bottom:8px">
@@ -400,7 +411,7 @@
             <button type="button" class="btn" id="btn-exp-woo">🛒 WooCommerce CSV</button>
           </div>
           <label class="btn btn-full" id="lbl-import-zip-inv">
-            📥 Selective Import from ZIP (Pick Products / Shelves)
+            📥 Review &amp; Import from ZIP (1-by-1 Edit Before Saving)
             <input type="file" id="in-import-zip-inv" accept=".zip,application/zip,application/octet-stream" hidden>
           </label>
         </div>
@@ -662,43 +673,40 @@
     </form>
   </dialog>
 
-  <!-- Selective ZIP Import Picker Modal -->
+  <!-- 1-by-1 Selective ZIP Import Modal -->
   <dialog id="dlg-import-zip" class="modal modal-sheet" closedby="any" aria-labelledby="dlg-imp-title">
     <div class="modal-head">
       <div style="min-width:0">
-        <h1 id="dlg-imp-title" class="modal-title">Selective ZIP Import</h1>
-        <p class="mut small-hint" id="imp-summary" style="margin:2px 0 0">Choose which products to import — tap any photo to inspect.</p>
+        <h1 id="dlg-imp-title" class="modal-title">1-by-1 ZIP Import</h1>
+        <p class="mut small-hint" id="imp-summary" style="margin:2px 0 0">Sorted by first modified — review &amp; edit each product before saving.</p>
       </div>
-      <button type="button" class="icon-btn" id="btn-imp-close" aria-label="Close">✕</button>
+      <button type="button" class="icon-btn" id="btn-imp-close" aria-label="Hide modal (keeps ZIP loaded)">✕</button>
     </div>
 
     <div class="imp-filters">
       <input id="imp-search" type="search" placeholder="Search ZIP by name, code, shelf, brand…" aria-label="Search products in ZIP">
-      <select id="imp-shelf-filter" aria-label="Filter ZIP products by shelf">
-        <option value="">All shelves in ZIP</option>
-      </select>
-      <div class="imp-quick-bar">
-        <button type="button" class="chip-mini" id="btn-imp-sel-shown">✓ Select Shown</button>
-        <button type="button" class="chip-mini" id="btn-imp-clr-shown">✕ Clear Shown</button>
-        <button type="button" class="chip-mini" id="btn-imp-only-new">✨ Only New</button>
+      <div class="grid-2" style="margin-bottom:0">
+        <select id="imp-shelf-filter" aria-label="Filter ZIP products by shelf">
+          <option value="">All shelves in ZIP</option>
+        </select>
+        <select id="imp-sort" aria-label="Sort ZIP products">
+          <option value="oldest">First modified (oldest first)</option>
+          <option value="newest">Last modified (newest first)</option>
+          <option value="name">Name A–Z</option>
+        </select>
+      </div>
+      <div class="chips" id="imp-status-chips" style="margin-bottom:0">
+        <button type="button" class="chip on" data-imp-st="pending">Pending</button>
+        <button type="button" class="chip" data-imp-st="all">All</button>
+        <button type="button" class="chip" data-imp-st="done">Done / Skipped</button>
       </div>
     </div>
 
     <div id="imp-list" class="imp-list"></div>
 
-    <div class="field" style="margin-top:10px;margin-bottom:10px">
-      <label for="imp-conflict-mode">If a selected item already exists in your inventory:</label>
-      <select id="imp-conflict-mode">
-        <option value="skip">Skip existing SKUs (safest — keeps your new items untouched)</option>
-        <option value="merge">Merge stock, shelves &amp; missing photos into existing</option>
-        <option value="copy">Import as new copy (assign a fresh SKU)</option>
-        <option value="overwrite">Replace existing product with ZIP version</option>
-      </select>
-    </div>
-
-    <div class="modal-actions">
-      <button type="button" class="btn" id="btn-imp-cancel">Cancel</button>
-      <button type="button" class="btn btn-primary" id="btn-imp-run" style="flex:1">📥 Import Selected</button>
+    <div class="modal-actions" style="margin-top:12px">
+      <button type="button" class="btn" id="btn-imp-unload">Unload ZIP</button>
+      <button type="button" class="btn btn-primary" id="btn-imp-next" style="flex:1">▶ Review Next (1-by-1)</button>
     </div>
   </dialog>
 

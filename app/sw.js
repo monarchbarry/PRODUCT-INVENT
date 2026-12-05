@@ -1,4 +1,4 @@
-const CACHE = 'stock-studio-v27';
+const CACHE = 'stock-studio-v28';
 const ASSETS = [
   './',
   './index.html',

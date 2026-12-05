@@ -1583,9 +1583,12 @@
       $('#btn-clear').textContent = 'Cancel';
     } else {
       eb.hidden = true;
-      $('#btn-save').textContent = 'Save & Next Product';
+      $('#btn-save').textContent = (pendingImport && cur._zipItemId != null)
+        ? 'Save & Next ZIP Item'
+        : 'Save & Next Product';
       $('#btn-clear').textContent = 'Clear';
     }
+    renderZipReviewBanner();
 
     // Type selector pills (+ Add Type card)
     $('#type-grid').innerHTML = TYPE_ORDER.map((id) => {
@@ -2826,11 +2829,48 @@
     return null;
   }
 
-  function getFilteredImportItems() {
+  function formatShortTime(ts) {
+    if (!ts || !Number.isFinite(ts)) return '';
+    try {
+      return new Date(ts).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    } catch (e) { return ''; }
+  }
+
+  function renderZipReviewBanner() {
+    const bar = $('#zip-review-banner');
+    if (!bar) return;
+    if (!pendingImport || !pendingImport.items.length) {
+      bar.hidden = true;
+      return;
+    }
+    bar.hidden = false;
+    const total = pendingImport.items.length;
+    const pendingCnt = pendingImport.items.filter((it) => it.status === 'pending').length;
+    const activeIt = cur._zipItemId != null
+      ? pendingImport.items.find((x) => x.id === cur._zipItemId)
+      : null;
+    const skipBtn = $('#btn-zip-skip-next');
+    if (activeIt) {
+      $('#zip-banner-title').textContent = `📥 Reviewing ZIP #${activeIt.orderNum} of ${total}: ${activeIt.rec.name}`;
+      $('#zip-banner-sub').textContent = `Edit any fields & tap Save below (${pendingCnt} pending left)`;
+      skipBtn.hidden = false;
+    } else {
+      $('#zip-banner-title').textContent = `📥 ZIP Queue Loaded (${pendingCnt} of ${total} pending)`;
+      $('#zip-banner-sub').textContent = 'Tap ZIP List to pick or continue reviewing 1-by-1.';
+      skipBtn.hidden = true;
+    }
+  }
+
+  function getFilteredImportItems({ ignoreStatusFilter = false } = {}) {
     if (!pendingImport) return [];
     const q = ($('#imp-search').value || '').trim().toLowerCase();
     const fs = $('#imp-shelf-filter').value;
-    return pendingImport.items.filter((it) => {
+    const st = ignoreStatusFilter ? 'all' : (pendingImport.statusFilter || 'pending');
+    const sortBy = ($('#imp-sort') && $('#imp-sort').value) || 'oldest';
+
+    const list = pendingImport.items.filter((it) => {
+      if (st === 'pending' && it.status !== 'pending') return false;
+      if (st === 'done' && it.status === 'pending') return false;
       if (fs) {
         const lowerShelves = it.shelves.map((s) => s.toLowerCase());
         if (fs === '__none__') {
@@ -2851,24 +2891,66 @@
       ].join(' ').toLowerCase();
       return hay.includes(q);
     });
+
+    if (sortBy === 'newest') {
+      list.sort((a, b) => ((b.origTs || 0) - (a.origTs || 0)) || (b.id - a.id));
+    } else if (sortBy === 'name') {
+      list.sort((a, b) => a.rec.name.localeCompare(b.rec.name));
+    } else {
+      // First modified (oldest first)
+      list.sort((a, b) => ((a.origTs || 0) - (b.origTs || 0)) || (a.id - b.id));
+    }
+    return list;
+  }
+
+  function openZipImportModal() {
+    if (!pendingImport) return;
+    renderSelectiveImportList();
+    const dlg = $('#dlg-import-zip');
+    if (!dlg.open) dlg.showModal();
   }
 
   function renderSelectiveImportList() {
     if (!pendingImport) return;
-    const total = pendingImport.items.length;
-    const selectedTotal = pendingImport.items.filter((it) => it.selected).length;
-    const visible = getFilteredImportItems();
-    const conflicts = pendingImport.items.filter((it) => it.conflict).length;
+    // Refresh live conflict badges against current inventory
+    for (const it of pendingImport.items) {
+      it.conflict = findExistingConflict(it.rec);
+    }
 
-    $('#imp-summary').textContent = `${total} product${total === 1 ? '' : 's'} in ZIP · ${selectedTotal} selected${conflicts ? ` (${conflicts} already in inventory — unchecked by default)` : ''}`;
-    const runBtn = $('#btn-imp-run');
-    runBtn.disabled = selectedTotal === 0;
-    runBtn.textContent = selectedTotal
-      ? `📥 Import ${selectedTotal} Selected Product${selectedTotal === 1 ? '' : 's'}`
-      : 'Select at least 1 product';
+    const total = pendingImport.items.length;
+    const pendingCnt = pendingImport.items.filter((it) => it.status === 'pending').length;
+    const importedCnt = pendingImport.items.filter((it) => it.status === 'imported').length;
+    const skippedCnt = pendingImport.items.filter((it) => it.status === 'skipped').length;
+    const doneCnt = importedCnt + skippedCnt;
+
+    // Update status filter pills
+    const curSt = pendingImport.statusFilter || 'pending';
+    document.querySelectorAll('#imp-status-chips [data-imp-st]').forEach((btn) => {
+      const k = btn.dataset.impSt;
+      btn.classList.toggle('on', k === curSt);
+      if (k === 'pending') btn.textContent = `Pending (${pendingCnt})`;
+      else if (k === 'all') btn.textContent = `All (${total})`;
+      else if (k === 'done') btn.textContent = `Done / Skipped (${doneCnt})`;
+    });
+
+    $('#imp-summary').textContent = `${total} in ZIP · ${importedCnt} imported · ${skippedCnt} skipped · ${pendingCnt} pending`;
+
+    const visible = getFilteredImportItems();
+    const nextPending = getFilteredImportItems({ ignoreStatusFilter: true }).find((it) => it.status === 'pending')
+      || pendingImport.items.find((it) => it.status === 'pending');
+
+    const nextBtn = $('#btn-imp-next');
+    if (nextPending) {
+      nextBtn.disabled = false;
+      nextBtn.textContent = `▶ Review Next (#${nextPending.orderNum}: ${nextPending.rec.name.slice(0, 22)})`;
+    } else {
+      nextBtn.disabled = true;
+      nextBtn.textContent = '✓ All ZIP Items Reviewed';
+    }
 
     if (!visible.length) {
-      $('#imp-list').innerHTML = '<div class="empty-state" style="padding:18px">No ZIP products match this filter.</div>';
+      $('#imp-list').innerHTML = `<div class="empty-state" style="padding:18px">${pendingCnt === 0 ? '🎉 All items in this ZIP have been reviewed! Tap Unload ZIP when done.' : 'No ZIP products match this filter.'}</div>`;
+      renderZipReviewBanner();
       return;
     }
 
@@ -2878,28 +2960,144 @@
       const qty = productUnits(p);
       const phCount = allPhotosOf(p).length;
       const unitLbl = qty === 1 ? t.unit : t.units;
-      const meta = [p.barcode ? `Code ${p.barcode}` : '', p.sku, p.brand || p.category || t.label].filter(Boolean).join(' · ');
+      const timeStr = formatShortTime(it.origTs);
+      const meta = [
+        `#${it.orderNum}`,
+        timeStr ? `🕒 ${timeStr}` : '',
+        p.barcode ? `Code ${p.barcode}` : '',
+        p.sku,
+        p.brand || p.category || t.label
+      ].filter(Boolean).join(' · ');
       const shelfTags = it.shelves.map((s) => `<span class="tag tag-shelf">📍 ${esc(s)}</span>`).join('');
-      const conflictTag = it.conflict
-        ? `<span class="tag tag-zero">⚠ ${esc(it.conflict.label)}</span>`
-        : `<span class="tag tag-stock">✨ New</span>`;
-      return `<div class="imp-row ${it.selected ? 'sel' : ''}" data-imp-row="${it.id}">
-        <input type="checkbox" class="imp-chk" data-imp-chk="${it.id}" ${it.selected ? 'checked' : ''} aria-label="Select ${esc(p.name)}">
-        <button type="button" class="imp-thumb" data-imp-prev="${it.id}" title="Tap to inspect photos (${phCount})">
-          ${it.thumbUrl ? `<img src="${it.thumbUrl}" alt="" loading="lazy">` : t.icon}
-        </button>
-        <div class="imp-info" data-imp-toggle="${it.id}">
-          <div class="imp-name">${esc(p.name)}</div>
-          <div class="imp-meta">${esc(meta)}</div>
-          <div class="imp-tags">
-            ${conflictTag}
-            <span class="tag">${qty} ${unitLbl}</span>
-            <span class="tag">📷 ${phCount}</span>
-            ${shelfTags}
+      let stateTag = '';
+      if (it.status === 'imported') {
+        stateTag = '<span class="tag tag-stock">✓ Imported</span>';
+      } else if (it.status === 'skipped') {
+        stateTag = '<span class="tag">⏭ Skipped</span>';
+      } else if (it.conflict) {
+        stateTag = `<span class="tag tag-zero">⚠ ${esc(it.conflict.label)}</span>`;
+      } else {
+        stateTag = '<span class="tag tag-stock">✨ New</span>';
+      }
+      const rowCls = [
+        'imp-row',
+        it.status === 'imported' ? 'imp-done' : '',
+        it.status === 'skipped' ? 'imp-skipped' : '',
+        cur._zipItemId === it.id ? 'imp-active' : ''
+      ].filter(Boolean).join(' ');
+
+      return `<div class="${rowCls}" data-imp-row="${it.id}">
+        <div class="imp-row-top">
+          <button type="button" class="imp-thumb" data-imp-prev="${it.id}" title="Tap to inspect photos (${phCount})">
+            ${it.thumbUrl ? `<img src="${it.thumbUrl}" alt="" loading="lazy">` : t.icon}
+          </button>
+          <div class="imp-info">
+            <div class="imp-name">${esc(p.name)}</div>
+            <div class="imp-meta">${esc(meta)}</div>
+            <div class="imp-tags">
+              ${stateTag}
+              <span class="tag">${qty} ${unitLbl}</span>
+              <span class="tag">📷 ${phCount}</span>
+              ${shelfTags}
+            </div>
           </div>
+        </div>
+        <div class="imp-row-actions">
+          <button type="button" class="btn-sm ${it.status === 'pending' ? 'btn-primary' : ''}" data-imp-edit="${it.id}" style="flex:1">
+            ${it.status === 'imported' ? '✎ Edit & Import Again' : '✎ Review & Edit Before Saving'}
+          </button>
+          <button type="button" class="btn-sm" data-imp-skip="${it.id}">
+            ${it.status === 'skipped' ? '↩ Restore' : '⏭ Skip'}
+          </button>
         </div>
       </div>`;
     }).join('');
+    renderZipReviewBanner();
+  }
+
+  function applyZipTaxonomyIfNeeded() {
+    if (!pendingImport || !pendingImport.taxonomy || pendingImport.taxonomyApplied) return;
+    pendingImport.taxonomyApplied = true;
+    let taxChanged = false;
+    for (const ct of (pendingImport.taxonomy.types || [])) {
+      if (ct && ct.id && !BUILTIN_TYPES.has(ct.id) && !customTaxonomy.types.some((x) => x.id === ct.id)) {
+        customTaxonomy.types.push(ct);
+        taxChanged = true;
+      }
+    }
+    for (const [tid, list] of Object.entries(pendingImport.taxonomy.cats || {})) {
+      if (!Array.isArray(list)) continue;
+      if (!Array.isArray(customTaxonomy.cats[tid])) customTaxonomy.cats[tid] = [];
+      for (const c of list) {
+        if (!customTaxonomy.cats[tid].some((x) => x.toLowerCase() === String(c).toLowerCase())) {
+          customTaxonomy.cats[tid].push(c);
+          taxChanged = true;
+        }
+      }
+    }
+    if (taxChanged) saveTaxonomy();
+  }
+
+  async function loadZipItemIntoCapture(itemId, { force = false } = {}) {
+    if (!pendingImport) return;
+    const it = pendingImport.items.find((x) => x.id === itemId);
+    if (!it) return;
+    if (!force && hasDraftData(cur) && cur._zipItemId !== itemId) {
+      const ok = await confirmDialog('Replace your current unsaved draft with this ZIP item to review & edit?', { title: 'Load ZIP Item', okText: 'Load Item' });
+      if (!ok) return;
+    }
+
+    applyZipTaxonomyIfNeeded();
+    const p = it.rec;
+    const t = typeOf(p.type);
+    const skuTaken = mem.has(p.sku);
+    const nextSku = skuTaken ? nextAutoSku(p.type, null, p.name) : p.sku;
+
+    cur = {
+      ...blankDraft(p.type),
+      type: p.type,
+      sizeMode: p.sizeMode || t.defaultMode,
+      preset: t.defaultPreset,
+      name: p.name,
+      sku: nextSku,
+      skuManual: !skuTaken,
+      category: p.category,
+      brand: p.brand,
+      price: p.price,
+      costPrice: p.costPrice || '',
+      location: p.location || activeShelfLabel() || '',
+      barcode: p.barcode || '',
+      gender: p.gender || '',
+      material: p.material || '',
+      condition: p.condition || '',
+      notes: p.notes || '',
+      variants: p.variants.map((v) => ({
+        color: v.color || '',
+        location: v.location || '',
+        qty: v.qty != null ? v.qty : 1,
+        sizes: (v.sizes || []).map((s) => ({ size: s.size, qty: s.qty, location: s.location || '' })),
+        photos: { ...(v.photos || {}) },
+        photoUrls: {},
+        photoDocIds: {},
+        thumbDataUrl: '',
+        aiSlots: Array.isArray(v.aiSlots) ? [...v.aiSlots] : []
+      })),
+      vi: 0,
+      orig: null,
+      _zipItemId: it.id
+    };
+    if (cur.gender || cur.material || cur.condition || cur.notes) {
+      $('#more-details').open = true;
+    }
+
+    const impDlg = $('#dlg-import-zip');
+    if (impDlg && impDlg.open) impDlg.close();
+    captureStep = 1;
+    setTab('capture');
+    renderCapture();
+    markDirty();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    showToast(`Reviewing ZIP #${it.orderNum} "${p.name}" — fix any fields & check matches before saving!`, 4500);
   }
 
   async function importZipFile(file) {
@@ -2907,7 +3105,7 @@
     showToast('Reading backup ZIP…', 6000);
     try {
       const z = await window.JSZip.loadAsync(file);
-      const parsedRecs = [];
+      const parsedEntries = [];
       let zipTaxonomy = null;
 
       const backupEntry = z.file('backup.json');
@@ -2915,6 +3113,7 @@
         const data = JSON.parse(await backupEntry.async('string'));
         if (data.customTaxonomy) zipTaxonomy = data.customTaxonomy;
         for (const bp of (data.products || [])) {
+          const origTs = Number(bp.ts) || 0;
           const variants = [];
           for (const bv of (bp.variants || [])) {
             const photos = {};
@@ -2931,7 +3130,7 @@
               aiSlots: Array.isArray(bv.aiSlots) ? bv.aiSlots : []
             });
           }
-          parsedRecs.push(normalizeRecord({ ...bp, variants }));
+          parsedEntries.push({ rec: normalizeRecord({ ...bp, variants }), origTs });
         }
       } else if (z.file('inventory.csv')) {
         // Legacy Shoe Stock ZIP import!
@@ -3003,31 +3202,38 @@
               }
             }
           }
-          parsedRecs.push(normalizeRecord(rec));
+          parsedEntries.push({ rec: normalizeRecord(rec), origTs: 0 });
         }
       } else {
         return showToast('ZIP does not contain backup.json or inventory.csv.');
       }
 
-      if (!parsedRecs.length) return showToast('No products found inside that ZIP.');
+      if (!parsedEntries.length) return showToast('No products found inside that ZIP.');
+
+      // Sort by First Modified (oldest first) so orderNum #1..#N follows original capture chronology
+      parsedEntries.sort((a, b) => ((a.origTs || 0) - (b.origTs || 0)));
 
       clearPendingImport();
-      const items = parsedRecs.map((rec, idx) => {
-        const first = allPhotosOf(rec)[0];
+      const items = parsedEntries.map((entry, idx) => {
+        const first = allPhotosOf(entry.rec)[0];
         const thumbUrl = first ? URL.createObjectURL(first.blob) : '';
-        const shelves = shelvesOfProduct(rec);
-        const conflict = findExistingConflict(rec);
         return {
           id: idx,
-          rec,
-          shelves,
+          orderNum: idx + 1,
+          origTs: entry.origTs,
+          rec: entry.rec,
+          shelves: shelvesOfProduct(entry.rec),
           thumbUrl,
-          conflict,
-          // Default to selecting only NEW products so existing re-shot shelves stay safe!
-          selected: !conflict
+          conflict: findExistingConflict(entry.rec),
+          status: 'pending'
         };
       });
-      pendingImport = { taxonomy: zipTaxonomy, items };
+      pendingImport = {
+        taxonomy: zipTaxonomy,
+        taxonomyApplied: false,
+        statusFilter: 'pending',
+        items
+      };
 
       // Populate Shelf filter dropdown from ZIP items
       const exactShelves = uniq(items.flatMap((it) => it.shelves)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
@@ -3039,155 +3245,14 @@
         exactShelves.map((s) => `<option value="${esc(s.toLowerCase())}">📍 ${esc(s)}</option>`).join('') +
         (hasNone ? '<option value="__none__">(No shelf set)</option>' : '');
       $('#imp-search').value = '';
-      $('#imp-conflict-mode').value = 'skip';
+      $('#imp-sort').value = 'oldest';
 
       if ($('#dlg-settings').open) $('#dlg-settings').close();
-      renderSelectiveImportList();
-      $('#dlg-import-zip').showModal();
+      openZipImportModal();
     } catch (e) {
       console.error(e);
       showToast('Could not read that ZIP file.');
     }
-  }
-
-  async function commitSelectiveImport() {
-    if (!pendingImport) return;
-    const chosen = pendingImport.items.filter((it) => it.selected);
-    if (!chosen.length) return showToast('Select at least 1 product to import.');
-    const mode = $('#imp-conflict-mode').value || 'skip';
-
-    // Apply custom types & categories from ZIP if present
-    if (pendingImport.taxonomy) {
-      let taxChanged = false;
-      for (const ct of (pendingImport.taxonomy.types || [])) {
-        if (ct && ct.id && !BUILTIN_TYPES.has(ct.id) && !customTaxonomy.types.some((x) => x.id === ct.id)) {
-          customTaxonomy.types.push(ct);
-          taxChanged = true;
-        }
-      }
-      for (const [tid, list] of Object.entries(pendingImport.taxonomy.cats || {})) {
-        if (!Array.isArray(list)) continue;
-        if (!Array.isArray(customTaxonomy.cats[tid])) customTaxonomy.cats[tid] = [];
-        for (const c of list) {
-          if (!customTaxonomy.cats[tid].some((x) => x.toLowerCase() === String(c).toLowerCase())) {
-            customTaxonomy.cats[tid].push(c);
-            taxChanged = true;
-          }
-        }
-      }
-      if (taxChanged) saveTaxonomy();
-    }
-
-    let imported = 0, merged = 0, skipped = 0;
-    for (const it of chosen) {
-      const rec = normalizeRecord({ ...it.rec, ts: Date.now() });
-      const existingBySku = mem.get(rec.sku);
-      const conflictTarget = existingBySku || (it.conflict && mem.get(it.conflict.sku)) || null;
-
-      if (conflictTarget && mode === 'skip' && existingBySku) {
-        skipped++;
-        continue;
-      }
-
-      if (conflictTarget && mode === 'merge') {
-        // Combine ZIP stock, shelves & missing photos into existing record
-        const keep = conflictTarget;
-        const combined = {
-          ...keep,
-          ts: Date.now(),
-          category: keep.category || rec.category,
-          brand: keep.brand || rec.brand,
-          price: keep.price || rec.price,
-          costPrice: keep.costPrice || rec.costPrice,
-          location: keep.location || rec.location,
-          barcode: keep.barcode || rec.barcode,
-          gender: keep.gender || rec.gender,
-          material: keep.material || rec.material,
-          condition: keep.condition || rec.condition,
-          notes: keep.notes && rec.notes && keep.notes !== rec.notes ? `${keep.notes} | ${rec.notes}` : (keep.notes || rec.notes),
-          variants: keep.variants.map((v) => ({
-            ...v,
-            sizes: (v.sizes || []).map((s) => ({ ...s })),
-            photos: { ...(v.photos || {}) },
-            photoUrls: { ...(v.photoUrls || {}) },
-            photoDocIds: { ...(v.photoDocIds || {}) },
-            aiSlots: Array.isArray(v.aiSlots) ? [...v.aiSlots] : []
-          }))
-        };
-        for (const dv of (rec.variants || [])) {
-          const dColor = (dv.color || '').trim();
-          const dLoc = (dv.location || rec.location || '').trim();
-          const matchVar = combined.variants.find((kv) => (kv.color || '').trim().toLowerCase() === dColor.toLowerCase());
-          if (matchVar) {
-            const kvBaseLoc = (matchVar.location || keep.location || '').trim();
-            if (combined.sizeMode === 'onesize' && rec.sizeMode === 'onesize') {
-              matchVar.qty = (Number(matchVar.qty) || 0) + (Number(dv.qty) || 0);
-              if (dLoc && kvBaseLoc && !kvBaseLoc.toLowerCase().includes(dLoc.toLowerCase())) matchVar.location = `${kvBaseLoc}, ${dLoc}`;
-              else if (!kvBaseLoc && dLoc) matchVar.location = dLoc;
-            } else {
-              if (combined.sizeMode !== 'sized') {
-                combined.sizeMode = 'sized';
-                if (matchVar.qty > 0 && !matchVar.sizes.length) matchVar.sizes.push({ size: 'One Size', qty: matchVar.qty, location: kvBaseLoc });
-              }
-              const dSizes = (dv.sizes && dv.sizes.length) ? dv.sizes : (dv.qty > 0 ? [{ size: 'One Size', qty: dv.qty, location: dLoc }] : []);
-              for (const ds of dSizes) {
-                const sLoc = (ds.location || dLoc || '').trim();
-                const ex = matchVar.sizes.find((ks) =>
-                  ks.size.toLowerCase() === ds.size.toLowerCase() &&
-                  (ks.location || kvBaseLoc || '').trim().toLowerCase() === sLoc.toLowerCase()
-                );
-                if (ex) {
-                  ex.qty += (Number(ds.qty) || 0);
-                  if (!ex.location && sLoc) ex.location = sLoc;
-                } else {
-                  matchVar.sizes.push({ size: ds.size, qty: Number(ds.qty) || 0, location: sLoc });
-                }
-              }
-              sortSizes(matchVar.sizes);
-              matchVar.qty = matchVar.sizes.reduce((acc, s) => acc + s.qty, 0);
-            }
-            for (const [slotId, blob] of Object.entries(dv.photos || {})) {
-              if (!blob || slotId === 'cover') continue;
-              const targetSlot = !matchVar.photos[slotId] ? slotId : nextExtraSlotId(matchVar);
-              matchVar.photos[targetSlot] = blob;
-            }
-          } else {
-            combined.variants.push({
-              color: dColor || 'Variant',
-              location: dLoc,
-              qty: dv.qty != null ? Number(dv.qty) : 0,
-              sizes: (dv.sizes || []).map((s) => ({ size: s.size, qty: Number(s.qty) || 0, location: (s.location || '').trim() })),
-              photos: { ...(dv.photos || {}) },
-              photoUrls: {},
-              photoDocIds: {},
-              thumbDataUrl: '',
-              aiSlots: Array.isArray(dv.aiSlots) ? [...dv.aiSlots] : []
-            });
-          }
-        }
-        await dbPut(combined);
-        merged++;
-        continue;
-      }
-
-      if (existingBySku && mode === 'copy') {
-        rec.sku = nextAutoSku(rec.type, null, rec.name);
-      }
-
-      await dbPut(rec);
-      imported++;
-    }
-
-    $('#dlg-import-zip').close();
-    clearPendingImport();
-    renderCapture();
-    renderInventory();
-
-    const parts = [];
-    if (imported) parts.push(`${imported} imported`);
-    if (merged) parts.push(`${merged} merged`);
-    if (skipped) parts.push(`${skipped} skipped (already existed)`);
-    showToast(`ZIP import done: ${parts.join(', ') || 'no changes'}.`, 5000);
   }
 
   /* ==================== EVENT WIRING ==================== */
@@ -4239,9 +4304,15 @@
       if (rec.category) addCustomCategory(rec.type, rec.category);
       const wasEdit = Boolean(cur.orig);
       const oldSku = cur.orig;
+      const savedZipId = cur._zipItemId;
       // Write new record FIRST before deleting old SKU so a crash/quota error can never lose data
       await dbPut(rec);
       if (oldSku && oldSku !== sku) await dbDelete(oldSku);
+
+      if (savedZipId != null && pendingImport) {
+        const zIt = pendingImport.items.find((x) => x.id === savedZipId);
+        if (zIt) zIt.status = 'imported';
+      }
 
       const keepType = cur.type;
       cur = blankDraft(keepType);
@@ -4252,8 +4323,17 @@
       renderCapture();
       await saveDraft();
       window.scrollTo({ top: 0, behavior: 'smooth' });
-      showToast(`${wasEdit ? 'Updated' : 'Saved'} "${rec.name}" (${rec.sku})`);
-      setTimeout(() => $('#f-name')?.focus(), 100);
+
+      if (savedZipId != null && pendingImport) {
+        const leftCnt = pendingImport.items.filter((x) => x.status === 'pending').length;
+        showToast(leftCnt
+          ? `Saved "${rec.name}" (${rec.sku}) — ${leftCnt} left in ZIP queue!`
+          : `🎉 Saved "${rec.name}" — all ZIP items reviewed!`, 4500);
+        openZipImportModal();
+      } else {
+        showToast(`${wasEdit ? 'Updated' : 'Saved'} "${rec.name}" (${rec.sku})`);
+        setTimeout(() => $('#f-name')?.focus(), 100);
+      }
     });
 
     // Inventory tab controls
@@ -4437,7 +4517,7 @@
       saveSettings();
     });
 
-    // Selective ZIP Import modal events (works from both Settings & Inventory tab)
+    // 1-by-1 Selective ZIP Import modal & Capture queue banner events
     for (const sel of ['#in-import-zip', '#in-import-zip-inv']) {
       $(sel).addEventListener('change', async (e) => {
         const inputEl = e.target;
@@ -4452,36 +4532,62 @@
     }
 
     const impDlg = $('#dlg-import-zip');
-    impDlg.addEventListener('close', () => {
-      clearPendingImport();
-    });
     $('#btn-imp-close').addEventListener('click', () => impDlg.close());
-    $('#btn-imp-cancel').addEventListener('click', () => impDlg.close());
-    $('#imp-search').addEventListener('input', renderSelectiveImportList);
-    $('#imp-shelf-filter').addEventListener('change', renderSelectiveImportList);
-    $('#btn-imp-sel-shown').addEventListener('click', () => {
-      for (const it of getFilteredImportItems()) it.selected = true;
-      renderSelectiveImportList();
-    });
-    $('#btn-imp-clr-shown').addEventListener('click', () => {
-      for (const it of getFilteredImportItems()) it.selected = false;
-      renderSelectiveImportList();
-    });
-    $('#btn-imp-only-new').addEventListener('click', () => {
+    $('#btn-zip-open-modal').addEventListener('click', openZipImportModal);
+    $('#btn-zip-skip-next').addEventListener('click', async () => {
       if (!pendingImport) return;
-      for (const it of pendingImport.items) it.selected = !it.conflict;
-      renderSelectiveImportList();
-    });
-    $('#imp-list').addEventListener('change', (e) => {
-      const chk = e.target.closest('[data-imp-chk]');
-      if (!chk || !pendingImport) return;
-      const it = pendingImport.items.find((x) => x.id === Number(chk.dataset.impChk));
-      if (it) {
-        it.selected = chk.checked;
-        renderSelectiveImportList();
+      if (cur._zipItemId != null) {
+        const curIt = pendingImport.items.find((x) => x.id === cur._zipItemId);
+        if (curIt && curIt.status === 'pending') curIt.status = 'skipped';
+      }
+      const nextIt = getFilteredImportItems({ ignoreStatusFilter: true }).find((it) => it.status === 'pending')
+        || pendingImport.items.find((it) => it.status === 'pending');
+      if (nextIt) {
+        await loadZipItemIntoCapture(nextIt.id, { force: true });
+      } else {
+        cur = blankDraft(cur.type);
+        const stickyLoc = activeShelfLabel();
+        if (stickyLoc) cur.location = stickyLoc;
+        captureStep = 1;
+        renderCapture();
+        await saveDraft();
+        openZipImportModal();
+        showToast('No pending items left in ZIP queue!');
       }
     });
-    $('#imp-list').addEventListener('click', (e) => {
+
+    $('#imp-search').addEventListener('input', renderSelectiveImportList);
+    $('#imp-shelf-filter').addEventListener('change', renderSelectiveImportList);
+    $('#imp-sort').addEventListener('change', renderSelectiveImportList);
+    $('#imp-status-chips').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-imp-st]');
+      if (!btn || !pendingImport) return;
+      pendingImport.statusFilter = btn.dataset.impSt;
+      renderSelectiveImportList();
+    });
+
+    $('#btn-imp-next').addEventListener('click', async () => {
+      if (!pendingImport) return;
+      const nextIt = getFilteredImportItems({ ignoreStatusFilter: true }).find((it) => it.status === 'pending')
+        || pendingImport.items.find((it) => it.status === 'pending');
+      if (!nextIt) return showToast('All ZIP items have been reviewed.');
+      await loadZipItemIntoCapture(nextIt.id);
+    });
+
+    $('#btn-imp-unload').addEventListener('click', async () => {
+      if (!pendingImport) return impDlg.close();
+      const pendingCnt = pendingImport.items.filter((it) => it.status === 'pending').length;
+      if (pendingCnt > 0 && !await confirmDialog(`Unload this ZIP queue? ${pendingCnt} item${pendingCnt === 1 ? '' : 's'} still pending (already saved items stay in your inventory).`, { title: 'Unload ZIP Queue', okText: 'Unload', danger: true })) {
+        return;
+      }
+      if (cur._zipItemId != null) delete cur._zipItemId;
+      clearPendingImport();
+      impDlg.close();
+      renderCapture();
+      showToast('ZIP queue unloaded.');
+    });
+
+    $('#imp-list').addEventListener('click', async (e) => {
       if (!pendingImport) return;
       const prevBtn = e.target.closest('[data-imp-prev]');
       if (prevBtn) {
@@ -4505,16 +4611,19 @@
         openFullImgViewer(0);
         return;
       }
-      const toggleBox = e.target.closest('[data-imp-toggle]');
-      if (toggleBox) {
-        const it = pendingImport.items.find((x) => x.id === Number(toggleBox.dataset.impToggle));
-        if (it) {
-          it.selected = !it.selected;
-          renderSelectiveImportList();
-        }
+      const editBtn = e.target.closest('[data-imp-edit]');
+      if (editBtn) {
+        await loadZipItemIntoCapture(Number(editBtn.dataset.impEdit));
+        return;
+      }
+      const skipBtn = e.target.closest('[data-imp-skip]');
+      if (skipBtn) {
+        const it = pendingImport.items.find((x) => x.id === Number(skipBtn.dataset.impSkip));
+        if (!it) return;
+        it.status = it.status === 'skipped' ? 'pending' : 'skipped';
+        renderSelectiveImportList();
       }
     });
-    $('#btn-imp-run').addEventListener('click', commitSelectiveImport);
 
     $('#btn-wipe-all').addEventListener('click', async () => {
       if (!mem.size) return showToast('Inventory is already empty.');
