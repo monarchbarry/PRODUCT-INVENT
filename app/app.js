@@ -4856,6 +4856,36 @@
       renderSelectiveImportList();
     });
 
+    $('#btn-imp-all')?.addEventListener('click', async () => {
+      if (!pendingImport) return;
+      const pendingItems = pendingImport.items.filter((it) => it.status === 'pending');
+      if (!pendingItems.length) return showToast('No pending items left to import.');
+      if (!await confirmDialog(`Import all ${pendingItems.length} pending item${pendingItems.length === 1 ? '' : 's'} into your inventory now?`, { title: 'Import All Pending', okText: `Import ${pendingItems.length}` })) {
+        return;
+      }
+      const btn = $('#btn-imp-all');
+      btn.disabled = true;
+      btn.textContent = `⏳ Importing 0 / ${pendingItems.length}…`;
+      let done = 0;
+      for (const it of pendingItems) {
+        const rec = normalizeRecord({ ...it.rec, ts: Date.now() });
+        rec._pendingSync = true;
+        await dbPut(rec);
+        it.status = 'imported';
+        done++;
+        if (done % 10 === 0 || done === pendingItems.length) {
+          btn.textContent = `⏳ Importing ${done} / ${pendingItems.length}…`;
+        }
+      }
+      btn.disabled = false;
+      btn.textContent = '⚡ Import All Pending';
+      renderHeaderStats();
+      renderInventory();
+      renderSelectiveImportList();
+      showToast(`Imported ${done} product${done === 1 ? '' : 's'}! Cloud Sync will upload photos in the background.`, 4500);
+      window.StockCloud?.syncPending?.();
+    });
+
     $('#btn-imp-next').addEventListener('click', async () => {
       if (!pendingImport) return;
       const nextIt = getFilteredImportItems({ ignoreStatusFilter: true }).find((it) => it.status === 'pending')
