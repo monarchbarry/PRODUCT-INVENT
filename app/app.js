@@ -189,8 +189,8 @@
     'Stainless Steel', 'Gold-Plated', 'Silver', 'Beaded', 'Canvas', 'Mesh', 'Rubber', 'Synthetic'
   ];
   const DEFAULT_COLORS = [
-    'Black', 'Brown', 'Dark Brown', 'Tan', 'Cognac', 'Oxblood', 'Burgundy',
-    'Blue', 'Navy Blue', 'White', 'Grey', 'Beige', 'Olive', 'Red', 'Green', 'Gold', 'Silver', 'Multi'
+    'Black', 'Brown', 'Dark Brown', 'Tan', 'Navy Blue', 'Blue',
+    'White', 'Grey', 'Burgundy', 'Red', 'Green', 'Multi'
   ];
 
   const DEFAULT_STORES = ['Surulere', 'Lekki'];
@@ -1018,7 +1018,8 @@
     const phCount = allPhotosOf(p).length;
     const loc = p.location || ((p.variants || []).find((v) => v.location)?.location) || '';
     const pStore = storeOf(p);
-    const storeTag = (pStore !== settings.activeStore) ? `🏬 ${esc(pStore)} · ` : '';
+    const otherStore = settings.activeStore && settings.activeStore !== 'ALL' && pStore !== settings.activeStore;
+    const storeTag = otherStore ? `🏬 ${esc(pStore)} (tap to copy) · ` : '';
     return `<button type="button" class="match-card" data-prev-sku="${esc(p.sku)}">
       <div class="match-img">${u ? `<img class="match-img" src="${u}" alt="" loading="lazy">` : t.icon}</div>
       <div class="match-meta">
@@ -1069,7 +1070,12 @@
           codeMatches.push({ p, score: 50, exact: false });
         }
       }
-      codeMatches.sort((a, b) => (b.score - a.score) || ((b.p.ts || 0) - (a.p.ts || 0)));
+      const activeSt = settings.activeStore && settings.activeStore !== 'ALL' ? settings.activeStore : '';
+      codeMatches.sort((a, b) => {
+        const aSame = activeSt ? (storeOf(a.p) === activeSt ? 1 : 0) : 0;
+        const bSame = activeSt ? (storeOf(b.p) === activeSt ? 1 : 0) : 0;
+        return (bSame - aSame) || (b.score - a.score) || ((b.p.ts || 0) - (a.p.ts || 0));
+      });
     }
 
     if (codeMatches.length) {
@@ -1113,7 +1119,12 @@
       else if (nameTokens.every((tk) => hay.includes(tk)) || hay.includes(nameQ)) score = 40;
       if (score > 0) nameMatches.push({ p, score });
     }
-    nameMatches.sort((a, b) => (b.score - a.score) || ((b.p.ts || 0) - (a.p.ts || 0)));
+    const activeStName = settings.activeStore && settings.activeStore !== 'ALL' ? settings.activeStore : '';
+    nameMatches.sort((a, b) => {
+      const aSame = activeStName ? (storeOf(a.p) === activeStName ? 1 : 0) : 0;
+      const bSame = activeStName ? (storeOf(b.p) === activeStName ? 1 : 0) : 0;
+      return (bSame - aSame) || (b.score - a.score) || ((b.p.ts || 0) - (a.p.ts || 0));
+    });
     const shownName = nameMatches.slice(0, 12);
 
     if (!shownName.length) {
@@ -1312,20 +1323,25 @@
 
     const pStore = storeOf(p);
     const targetStore = settings.activeStore && settings.activeStore !== 'ALL' ? settings.activeStore : '';
+    const isCrossStore = Boolean(targetStore && pStore !== targetStore);
     const copyStoreBtn = $('#btn-prev-copy-store');
+    const openBtn = $('#btn-prev-open');
     if (copyStoreBtn) {
-      const canCopyStore = Boolean(targetStore && pStore !== targetStore);
-      copyStoreBtn.hidden = !canCopyStore;
-      if (canCopyStore) {
+      copyStoreBtn.hidden = !isCrossStore;
+      if (isCrossStore) {
         const phTotal = allPhotosOf(p).length;
         copyStoreBtn.textContent = phTotal
           ? `🏬 Copy to ${targetStore} (Reuse ${phTotal} Photo${phTotal === 1 ? '' : 's'})`
           : `🏬 Copy to ${targetStore} (Same Details)`;
       }
     }
-    $('#btn-prev-open').textContent = fromInventory
-      ? '✎ Edit / Update Stock'
-      : '✓ Yes, Same Product — Add Stock / Edit';
+    if (openBtn) {
+      openBtn.className = isCrossStore ? 'btn btn-full' : 'btn btn-primary btn-full';
+      openBtn.textContent = fromInventory
+        ? (isCrossStore ? `✎ Edit ${pStore} Original` : '✎ Edit / Update Stock')
+        : (isCrossStore ? `✎ Edit ${pStore} Original Instead` : '✓ Yes, Same Product — Add Stock / Edit');
+    }
+    $('#btn-prev-dup').hidden = isCrossStore && !fromInventory;
     $('#btn-prev-dup').textContent = fromInventory
       ? '⧉ Duplicate as New Product'
       : '⧉ Not Same — Duplicate Details as New';
@@ -1730,18 +1746,23 @@
     $('#dl-materials').innerHTML = uniq([...DEFAULT_MATERIALS, ...P.map((p) => p.material)]).map((m) => `<option value="${esc(m)}">`).join('');
 
     // Variants
-    $('#var-chips').innerHTML = cur.variants.map((vr, i) => {
+    const varHtml = cur.variants.map((vr, i) => {
       const cnt = variantUnits(vr, cur.sizeMode);
       const label = vr.color.trim() || (cur.variants.length === 1 ? 'Default' : `Variant ${i + 1}`);
       const vloc = (vr.location || '').trim();
       return `<button type="button" class="chip ${i === cur.vi ? 'on' : ''}" data-vi="${i}">${esc(label)} · ${cnt}${vloc ? ` · 📍${esc(vloc)}` : ''}</button>`;
     }).join('');
+    $('#var-chips').innerHTML = varHtml;
+    const s3Chips = $('#step3-var-chips');
+    if (s3Chips) {
+      s3Chips.hidden = cur.variants.length <= 1;
+      s3Chips.innerHTML = cur.variants.length > 1 ? varHtml : '';
+    }
     $('#f-color').value = v.color;
     const curColLow = v.color.trim().toLowerCase();
-    const colorChoices = uniq([...DEFAULT_COLORS, ...P.flatMap((p) => (p.variants || []).map((vr) => vr.color))]);
     const colorChipsEl = $('#color-quick-chips');
     if (colorChipsEl) {
-      colorChipsEl.innerHTML = colorChoices.map((c) => `<button type="button" class="chip ${curColLow === c.toLowerCase() ? 'on' : ''}" data-color="${esc(c)}">${esc(c)}</button>`).join('');
+      colorChipsEl.innerHTML = DEFAULT_COLORS.map((c) => `<button type="button" class="chip ${curColLow === c.toLowerCase() ? 'on' : ''}" data-color="${esc(c)}">${esc(c)}</button>`).join('');
     }
     $('#f-var-location').value = v.location || '';
     $('#f-var-location').placeholder = cur.location.trim()
@@ -4103,6 +4124,13 @@
     });
 
     $('#var-chips').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-vi]');
+      if (!btn) return;
+      cur.vi = Number(btn.dataset.vi);
+      renderCapture();
+      markDirty();
+    });
+    $('#step3-var-chips')?.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-vi]');
       if (!btn) return;
       cur.vi = Number(btn.dataset.vi);

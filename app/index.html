@@ -262,7 +262,7 @@
           <div class="chips" id="var-chips"></div>
           <div class="row-inline">
             <input id="f-color" placeholder="Colour or style, e.g. Black, Navy Striped, Gold" autocomplete="off">
-            <button type="button" class="btn" id="btn-add-var">＋ Variant</button>
+            <button type="button" class="btn" id="btn-add-var">＋ Add Colour</button>
           </div>
           <div class="chips" id="color-quick-chips" style="margin-top:8px" aria-label="Common colours"></div>
           <div class="field" style="margin-top:8px">
@@ -287,6 +287,7 @@
               <button type="button" class="seg-btn" id="mode-sized" data-mode="sized">Sized</button>
             </div>
           </div>
+          <div class="chips" id="step3-var-chips" style="margin-bottom:10px" hidden></div>
 
           <!-- One Size Mode -->
           <div id="box-onesize" hidden>
@@ -789,8 +790,8 @@
     <div id="prev-url-bar" class="mut small-hint" style="margin:6px 0 8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap" hidden></div>
     <div class="prev-stock" id="prev-stock"></div>
     <div class="prev-actions">
+      <button type="button" class="btn btn-primary btn-full" id="btn-prev-copy-store" hidden>🏬 Copy to Lekki (Reuse Photos)</button>
       <button type="button" class="btn btn-primary btn-full" id="btn-prev-open">✓ Yes, Same Product — Add Stock / Edit</button>
-      <button type="button" class="btn btn-ok btn-full" id="btn-prev-copy-store" hidden>🏬 Copy to Lekki (Reuse Photos)</button>
       <button type="button" class="btn btn-dup-new btn-full" id="btn-prev-dup">⧉ Not Same — Duplicate Details as New</button>
       <button type="button" class="btn btn-full" id="btn-prev-close">✕ Different Product — Continue Blank</button>
     </div>
