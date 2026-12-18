@@ -61,7 +61,7 @@ function updateStorageNote() {
   if (cld) {
     el.innerHTML = `Full-resolution photos upload free to <strong>Cloudinary (${cld.cloud})</strong> with direct HTTPS URLs for WooCommerce CSV. All products &amp; categories sync live via Firestore.`;
   } else {
-    el.innerHTML = 'Full photos sync <strong>100% free</strong> inside Firebase Firestore (~5,000 photos on Spark free tier — no credit card needed). For direct HTTPS WooCommerce image URLs, optionally add a free Cloudinary preset in <strong>Settings</strong>.';
+    el.innerHTML = 'Full photos sync <strong>100% free</strong> inside Firebase Firestore (~5,000 photos on Spark free tier — no credit card needed). <strong>Note:</strong> Firestore photos do not have public HTTPS URLs for WooCommerce CSV — add a free Cloudinary preset in <strong>Settings</strong> to generate automatic HTTPS image URLs.';
   }
 }
 
@@ -597,6 +597,7 @@ window.StockCloud = {
   syncProduct: syncProductToCloud,
   deleteProduct: deleteProductFromCloud,
   syncTaxonomy: syncTaxonomyToCloud,
+  syncPending: flushPendingSync,
   refreshStorageNote: updateStorageNote
 };
 

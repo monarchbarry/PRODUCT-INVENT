@@ -188,6 +188,10 @@
     'Leather', 'Suede', 'Silk', 'Cotton', 'Wool', 'Linen', 'Polyester',
     'Stainless Steel', 'Gold-Plated', 'Silver', 'Beaded', 'Canvas', 'Mesh', 'Rubber', 'Synthetic'
   ];
+  const DEFAULT_COLORS = [
+    'Black', 'Brown', 'Dark Brown', 'Tan', 'Cognac', 'Oxblood', 'Burgundy',
+    'Blue', 'Navy Blue', 'White', 'Grey', 'Beige', 'Olive', 'Red', 'Green', 'Gold', 'Silver', 'Multi'
+  ];
 
   const DEFAULT_STORES = ['Surulere', 'Lekki'];
   const TEXT_FIELDS = ['name', 'sku', 'category', 'brand', 'price', 'costPrice', 'location', 'store', 'barcode', 'material', 'condition', 'notes'];
@@ -1185,6 +1189,20 @@
       });
     }
 
+    const urlBar = $('#prev-url-bar');
+    if (urlBar) {
+      if (ph && ph.httpsUrl) {
+        urlBar.hidden = false;
+        urlBar.innerHTML = `<span style="color:var(--ok);font-weight:600">🔗 HTTPS URL ready</span><code style="flex:1;min-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(ph.httpsUrl)}</code><button type="button" class="btn btn-sm" data-copy-url="${esc(ph.httpsUrl)}">Copy URL</button>`;
+      } else if (total > 0) {
+        urlBar.hidden = false;
+        urlBar.innerHTML = `<span>📁 Synced in Firestore/device only (no public HTTPS URL yet — add free Cloudinary in Settings for WooCommerce CSV URLs)</span>`;
+      } else {
+        urlBar.hidden = true;
+        urlBar.innerHTML = '';
+      }
+    }
+
     if (announce && changed) {
       const st = $('#prev-slide-status');
       if (st) st.textContent = `Photo ${clamped + 1} of ${total}${ph.label ? ': ' + ph.label : ''}`;
@@ -1252,11 +1270,13 @@
 
     for (const v of (p.variants || [])) {
       for (const slotId of slotOrderFor(p, v)) {
-        if (v.photos && v.photos[slotId]) {
-          const u = URL.createObjectURL(v.photos[slotId]);
-          previewUrls.push(u);
+        const httpsUrl = (v.photoUrls && v.photoUrls[slotId]) || '';
+        const hasBlob = Boolean(v.photos && v.photos[slotId]);
+        if (hasBlob || httpsUrl) {
+          const u = hasBlob ? URL.createObjectURL(v.photos[slotId]) : httpsUrl;
+          if (hasBlob) previewUrls.push(u);
           const lbl = [v.color, slotLabel(p.type, slotId)].filter(Boolean).join(' · ');
-          previewPhotos.push({ url: u, label: lbl });
+          previewPhotos.push({ url: u, label: lbl, httpsUrl });
         }
       }
     }
@@ -1717,6 +1737,12 @@
       return `<button type="button" class="chip ${i === cur.vi ? 'on' : ''}" data-vi="${i}">${esc(label)} · ${cnt}${vloc ? ` · 📍${esc(vloc)}` : ''}</button>`;
     }).join('');
     $('#f-color').value = v.color;
+    const curColLow = v.color.trim().toLowerCase();
+    const colorChoices = uniq([...DEFAULT_COLORS, ...P.flatMap((p) => (p.variants || []).map((vr) => vr.color))]);
+    const colorChipsEl = $('#color-quick-chips');
+    if (colorChipsEl) {
+      colorChipsEl.innerHTML = colorChoices.map((c) => `<button type="button" class="chip ${curColLow === c.toLowerCase() ? 'on' : ''}" data-color="${esc(c)}">${esc(c)}</button>`).join('');
+    }
     $('#f-var-location').value = v.location || '';
     $('#f-var-location').placeholder = cur.location.trim()
       ? `Inherits "${cur.location.trim()}" — or set another shelf`
@@ -2266,6 +2292,7 @@
       <div class="stat-box"><div class="stat-val">${totalUnits}</div><div class="stat-lbl">Units in Stock</div></div>
       <div class="stat-box"><div class="stat-val">${totalValue > 0 ? esc(formatMoney(Math.round(totalValue).toLocaleString())) : totalPhotos}</div><div class="stat-lbl">${totalValue > 0 ? 'Stock Value' : 'Photos'}</div></div>
     `;
+    renderWooUrlStatus(all);
 
     // Type filter pills
     const typeCounts = new Map();
@@ -2640,6 +2667,49 @@
     return '\ufeff' + rows.map(csvRow).join('\r\n');
   }
 
+  function renderWooUrlStatus(list = activeStoreList()) {
+    const el = $('#woo-url-status');
+    if (!el) return;
+    if (!list.length) { el.hidden = true; return; }
+    const baseUrl = (settings.wooBaseUrl || '').trim();
+    let totalSlots = 0;
+    let urlSlots = 0;
+    for (const p of list) {
+      for (const v of (p.variants || [])) {
+        for (const s of slotOrderFor(p, v)) {
+          const hasBlob = Boolean(v.photos && v.photos[s]);
+          const hasUrl = Boolean(v.photoUrls && v.photoUrls[s]);
+          if (hasBlob || hasUrl) {
+            totalSlots++;
+            if (hasUrl) urlSlots++;
+          }
+        }
+      }
+    }
+    if (!totalSlots) { el.hidden = true; return; }
+    el.hidden = false;
+    if (baseUrl) {
+      el.innerHTML = `<strong style="color:var(--ok)">🔗 WooCommerce URLs ready</strong> — using your custom base URL (<code>${esc(baseUrl)}</code>) for all ${totalSlots} photo(s).`;
+      return;
+    }
+    const missing = totalSlots - urlSlots;
+    if (missing === 0) {
+      el.innerHTML = `<strong style="color:var(--ok)">🔗 All ${totalSlots} photo(s) have HTTPS URLs</strong> — WooCommerce CSV is ready to import directly without manual image uploads.`;
+      return;
+    }
+    const hasCld = Boolean((settings.cldCloud || '').trim() && (settings.cldPreset || '').trim());
+    const signedIn = Boolean(window.StockCloud?.isSignedIn?.());
+    if (hasCld && signedIn) {
+      el.innerHTML = `<div><strong>⚠️ ${missing} of ${totalSlots} photo(s)</strong> don't have HTTPS URLs yet.</div>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-gen-woo-urls" style="margin-top:6px">☁️ Generate Missing Image URLs Now</button>`;
+    } else if (hasCld && !signedIn) {
+      el.innerHTML = `<strong>⚠️ ${missing} of ${totalSlots} photo(s)</strong> need HTTPS URLs — sign in to <strong>Cloud Sync</strong> so Cloudinary can upload them.`;
+    } else {
+      el.innerHTML = `<div><strong>⚠️ ${missing} of ${totalSlots} photo(s)</strong> are stored in Firestore/device only (no public HTTPS URL yet — WooCommerce CSV will only export filenames).</div>
+        <button type="button" class="btn btn-sm" id="btn-open-cld-setup" style="margin-top:6px">☁️ Set Up Free Auto Image URLs (Cloudinary)</button>`;
+    }
+  }
+
   function buildWooCsv() {
     const baseUrl = (settings.wooBaseUrl || '').trim().replace(/\/+$/, '');
     const imgRef = (p, v, slotId) => {
@@ -2666,7 +2736,7 @@
       const allImgs = [];
       for (const v of p.variants) {
         for (const s of slotOrderFor(p, v)) {
-          if (v.photos[s]) allImgs.push(imgRef(p, v, s));
+          if (v.photos[s] || (v.photoUrls && v.photoUrls[s])) allImgs.push(imgRef(p, v, s));
         }
       }
 
@@ -4002,7 +4072,26 @@
     $('#f-color').addEventListener('input', (e) => {
       V().color = e.target.value;
       updateActiveVariantChip();
+      const curColLow = V().color.trim().toLowerCase();
+      $('#color-quick-chips')?.querySelectorAll('[data-color]').forEach((btn) => {
+        btn.classList.toggle('on', btn.dataset.color.toLowerCase() === curColLow);
+      });
       const tagName = V().color.trim() ? `— ${V().color.trim()}` : '';
+      $('#lbl-stock-for').textContent = tagName;
+      $('#lbl-photo-for').textContent = tagName;
+      markDirty();
+    });
+    $('#color-quick-chips')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-color]');
+      if (!btn) return;
+      const col = btn.dataset.color || '';
+      V().color = col;
+      $('#f-color').value = col;
+      updateActiveVariantChip();
+      $('#color-quick-chips').querySelectorAll('[data-color]').forEach((b) => {
+        b.classList.toggle('on', b === btn);
+      });
+      const tagName = col.trim() ? `— ${col.trim()}` : '';
       $('#lbl-stock-for').textContent = tagName;
       $('#lbl-photo-for').textContent = tagName;
       markDirty();
@@ -4631,6 +4720,36 @@
       if (!mem.size) return showToast('Nothing saved to export.');
       saveFile(`inventory-${stamp()}.csv`, new Blob([buildInventoryCsv()], { type: 'text/csv;charset=utf-8' }));
     });
+    $('#prev-url-bar')?.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-copy-url]');
+      if (!btn) return;
+      try {
+        await navigator.clipboard.writeText(btn.dataset.copyUrl);
+        showToast('Copied HTTPS image URL!');
+      } catch (err) {
+        showToast('Copy failed — long press the URL to copy.');
+      }
+    });
+
+    $('#woo-url-status')?.addEventListener('click', async (e) => {
+      if (e.target.closest('#btn-open-cld-setup')) {
+        $('#dlg-settings')?.showModal();
+        setTimeout(() => { $('#set-cld-cloud')?.focus(); }, 100);
+      } else if (e.target.closest('#btn-gen-woo-urls')) {
+        const btn = e.target.closest('#btn-gen-woo-urls');
+        btn.disabled = true;
+        btn.textContent = '⏳ Uploading photos for HTTPS URLs…';
+        try {
+          await window.StockCloud?.syncPending?.();
+          renderInventory();
+          showToast('Finished generating HTTPS image URLs!');
+        } catch (err) {
+          showToast('Upload failed — check internet & Cloudinary settings.');
+          renderWooUrlStatus();
+        }
+      }
+    });
+
     $('#btn-exp-woo').addEventListener('click', () => {
       if (!mem.size) return showToast('Nothing saved to export.');
       saveFile(`woocommerce-${stamp()}.csv`, new Blob([buildWooCsv()], { type: 'text/csv;charset=utf-8' }));
@@ -4660,16 +4779,19 @@
     $('#set-woo-base').addEventListener('input', (e) => {
       settings.wooBaseUrl = e.target.value.trim();
       saveSettings();
+      if (activeTab === 'inventory') renderWooUrlStatus();
     });
     $('#set-cld-cloud').addEventListener('input', (e) => {
       settings.cldCloud = e.target.value.trim();
       saveSettings();
       window.StockCloud?.refreshStorageNote?.();
+      if (activeTab === 'inventory') renderWooUrlStatus();
     });
     $('#set-cld-preset').addEventListener('input', (e) => {
       settings.cldPreset = e.target.value.trim();
       saveSettings();
       window.StockCloud?.refreshStorageNote?.();
+      if (activeTab === 'inventory') renderWooUrlStatus();
     });
     $('#set-ai-key').addEventListener('input', (e) => {
       settings.aiKey = e.target.value.trim();

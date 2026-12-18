@@ -264,6 +264,7 @@
             <input id="f-color" placeholder="Colour or style, e.g. Black, Navy Striped, Gold" autocomplete="off">
             <button type="button" class="btn" id="btn-add-var">＋ Variant</button>
           </div>
+          <div class="chips" id="color-quick-chips" style="margin-top:8px" aria-label="Common colours"></div>
           <div class="field" style="margin-top:8px">
             <label for="f-var-location">Variant shelf / location (optional — overrides default shelf)</label>
             <input id="f-var-location" list="dl-locs" placeholder="Same as product shelf, or e.g. Rack B4" autocomplete="off">
@@ -424,6 +425,7 @@
             <input type="file" id="in-import-zip-inv" accept=".zip,application/zip,application/octet-stream" hidden>
           </label>
         </div>
+        <div id="woo-url-status" class="mut small-hint" style="margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--bg);border:1px solid var(--line)" hidden></div>
         <p class="mut small-hint" style="margin-top:8px">
           ZIP includes <code>inventory.csv</code>, <code>woocommerce.csv</code>, <code>backup.json</code> (for restoring onto any phone), and organized <code>photos/</code>.
         </p>
@@ -783,6 +785,7 @@
       <nav class="prev-thumbs" id="prev-thumbs" aria-label="Choose a photo"></nav>
     </section>
 
+    <div id="prev-url-bar" class="mut small-hint" style="margin:6px 0 8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap" hidden></div>
     <div class="prev-stock" id="prev-stock"></div>
     <div class="prev-actions">
       <button type="button" class="btn btn-primary btn-full" id="btn-prev-open">✓ Yes, Same Product — Add Stock / Edit</button>
