@@ -1013,12 +1013,14 @@
     const qty = productUnits(p);
     const phCount = allPhotosOf(p).length;
     const loc = p.location || ((p.variants || []).find((v) => v.location)?.location) || '';
+    const pStore = storeOf(p);
+    const storeTag = (pStore !== settings.activeStore) ? `🏬 ${esc(pStore)} · ` : '';
     return `<button type="button" class="match-card" data-prev-sku="${esc(p.sku)}">
       <div class="match-img">${u ? `<img class="match-img" src="${u}" alt="" loading="lazy">` : t.icon}</div>
       <div class="match-meta">
         ${codeMatched ? `<span class="match-code-badge">${exactCode ? '🎯 Exact' : '🎯 Code'}: ${esc(p.barcode || p.sku)}</span>` : ''}
         <strong>${esc(p.name)}</strong>
-        <span>${!codeMatched && p.barcode ? `🏷️ ${esc(p.barcode)} · ` : ''}${qty} ${qty === 1 ? t.unit : t.units} · 📷${phCount}${loc ? ' · ' + esc(loc) : ''}</span>
+        <span>${storeTag}${!codeMatched && p.barcode ? `🏷️ ${esc(p.barcode)} · ` : ''}${qty} ${qty === 1 ? t.unit : t.units} · 📷${phCount}${loc ? ' · ' + esc(loc) : ''}</span>
       </div>
     </button>`;
   }
@@ -1288,6 +1290,19 @@
     });
     $('#prev-stock').innerHTML = `<div><strong>Total:</strong> ${qty} ${qty === 1 ? t.unit : t.units}</div>` + lines.map((l) => `<div>${l}</div>`).join('');
 
+    const pStore = storeOf(p);
+    const targetStore = settings.activeStore && settings.activeStore !== 'ALL' ? settings.activeStore : '';
+    const copyStoreBtn = $('#btn-prev-copy-store');
+    if (copyStoreBtn) {
+      const canCopyStore = Boolean(targetStore && pStore !== targetStore);
+      copyStoreBtn.hidden = !canCopyStore;
+      if (canCopyStore) {
+        const phTotal = allPhotosOf(p).length;
+        copyStoreBtn.textContent = phTotal
+          ? `🏬 Copy to ${targetStore} (Reuse ${phTotal} Photo${phTotal === 1 ? '' : 's'})`
+          : `🏬 Copy to ${targetStore} (Same Details)`;
+      }
+    }
     $('#btn-prev-open').textContent = fromInventory
       ? '✎ Edit / Update Stock'
       : '✓ Yes, Same Product — Add Stock / Edit';
@@ -2420,7 +2435,7 @@
     markDirty();
   }
 
-  async function duplicateProduct(sku, { fromSimilar = false } = {}) {
+  async function duplicateProduct(sku, { fromSimilar = false, copyToStore = '', copyPhotos = false } = {}) {
     const p = mem.get(sku);
     if (!p) return;
     if (!fromSimilar && hasDraftData(cur) && !await confirmDialog('Start a duplicated product and replace your current draft?', { title: 'Duplicate Product', okText: 'Duplicate' })) {
@@ -2428,51 +2443,73 @@
     }
     const t = typeOf(p.type);
     const typedCode = fromSimilar ? (cur.barcode || '').trim() : '';
-    const keepNewCode = typedCode && typedCode.toLowerCase() !== (p.barcode || '').trim().toLowerCase() ? typedCode : '';
+    const keepNewCode = copyToStore
+      ? (p.barcode || typedCode || '')
+      : (typedCode && typedCode.toLowerCase() !== (p.barcode || '').trim().toLowerCase() ? typedCode : '');
     const typedName = fromSimilar ? (cur.name || '').trim() : '';
-    const useTypedName = typedName && typedName.length >= 3 && typedName.toLowerCase() !== p.name.trim().toLowerCase() && !p.name.trim().toLowerCase().includes(typedName.toLowerCase());
-    const newName = useTypedName ? typedName : `${p.name} (Style 2)`;
+    const useTypedName = !copyToStore && typedName && typedName.length >= 3 && typedName.toLowerCase() !== p.name.trim().toLowerCase() && !p.name.trim().toLowerCase().includes(typedName.toLowerCase());
+    const newName = copyToStore ? p.name : (useTypedName ? typedName : `${p.name} (Style 2)`);
     const stickyLoc = activeShelfLabel();
+    const targetStore = copyToStore || ((settings.activeStore && settings.activeStore !== 'ALL') ? settings.activeStore : storeOf(p));
+
+    const copiedVariants = (copyToStore || copyPhotos)
+      ? (p.variants && p.variants.length ? p.variants : [mkVariant('')]).map((v) => ({
+          color: v.color || '',
+          location: stickyLoc || '',
+          qty: 1,
+          sizes: [],
+          photos: copyPhotos && v.photos ? { ...v.photos } : {},
+          ...(copyPhotos && v.photoUrls ? { photoUrls: { ...v.photoUrls } } : {}),
+          ...(copyPhotos && v.thumbDataUrl ? { thumbDataUrl: v.thumbDataUrl } : {}),
+          ...(copyPhotos && v.aiSlots ? { aiSlots: { ...v.aiSlots } } : {})
+        }))
+      : (fromSimilar
+          ? [mkVariant('')]
+          : p.variants.map((v) => ({
+              color: v.color,
+              location: v.location || '',
+              qty: v.qty != null ? v.qty : 1,
+              sizes: v.sizes.map((s) => ({ ...s })),
+              photos: {} // fresh photos for the new item
+            })));
 
     cur = {
       ...blankDraft(p.type),
+      store: targetStore,
       type: p.type,
       sizeMode: p.sizeMode || t.defaultMode,
       preset: t.defaultPreset,
       name: newName,
-      sku: nextAutoSku(p.type, null, newName),
+      sku: nextAutoSku(p.type, null, newName, targetStore),
       skuManual: false,
       category: p.category,
       brand: p.brand,
       price: p.price,
       costPrice: p.costPrice || '',
-      location: stickyLoc || p.location,
+      location: stickyLoc || (copyToStore ? '' : p.location),
       barcode: keepNewCode,
       gender: p.gender || '',
       material: p.material || '',
       condition: p.condition || '',
       notes: p.notes,
-      variants: fromSimilar
-        ? [mkVariant('')]
-        : p.variants.map((v) => ({
-            color: v.color,
-            location: v.location || '',
-            qty: v.qty != null ? v.qty : 1,
-            sizes: v.sizes.map((s) => ({ ...s })),
-            photos: {} // fresh photos for the new item
-          })),
+      variants: copiedVariants,
       vi: 0,
       orig: null
     };
-    captureStep = 1;
+    captureStep = copyPhotos ? 3 : 1;
     setTab('capture');
     renderCapture();
     markDirty();
-    $('#f-name').focus();
-    $('#f-name').select();
-    showToast(fromSimilar
-      ? `Copied details from "${p.name}" (type, brand, price & specs) — update code/name, stock & new photos!`
-      : `Duplicated "${p.name}" — update name & take photos.`, 4500);
+    if (!copyPhotos) {
+      $('#f-name').focus();
+      $('#f-name').select();
+    }
+    const phCopied = copyPhotos ? allPhotosOf(cur).length : 0;
+    showToast(copyToStore
+      ? `Copied "${p.name}" to ${targetStore}${phCopied ? ` with ${phCopied} photo${phCopied === 1 ? '' : 's'}` : ''} — add ${targetStore} shelf & sizes, then Save!`
+      : (fromSimilar
+          ? `Copied details from "${p.name}" (type, brand, price & specs) — update code/name, stock & new photos!`
+          : `Duplicated "${p.name}" — update name & take photos.`), 4500);
   }
 
   /* ==================== PHOTO LIGHTBOX (CAPTURE STEP 4) ==================== */
@@ -3538,6 +3575,16 @@
       const loc = activeShelfLabel();
       if (loc) showToast(`Opened existing item — tap sizes to add them on ${loc}!`, 4500);
     });
+    $('#btn-prev-copy-store').addEventListener('click', async () => {
+      const sku = previewSku;
+      prevDlg.close();
+      if (!sku) return;
+      const dupsDlg = $('#dlg-dups');
+      if (dupsDlg && dupsDlg.open) dupsDlg.close();
+      const targetStore = (settings.activeStore && settings.activeStore !== 'ALL') ? settings.activeStore : '';
+      await duplicateProduct(sku, { fromSimilar: true, copyToStore: targetStore, copyPhotos: true });
+    });
+
     $('#btn-prev-dup').addEventListener('click', async () => {
       const sku = previewSku;
       const fromInv = previewFromInventory;
