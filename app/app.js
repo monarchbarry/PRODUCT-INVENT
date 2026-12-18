@@ -874,8 +874,14 @@
     }
     const t = typeOf(dup.type);
     const qty = productUnits(dup);
-    const info = [dup.name, dup.brand, `${qty} ${qty === 1 ? t.unit : t.units}`].filter(Boolean).join(' · ');
+    const dupStore = storeOf(dup);
+    const info = [dupStore, dup.name, dup.brand, `${qty} ${qty === 1 ? t.unit : t.units}`].filter(Boolean).join(' · ');
     $('#sku-dup-text').textContent = `⚠ SKU "${dup.sku}" already exists (${info})`;
+    const openDupBtn = $('#btn-open-dup');
+    if (openDupBtn) {
+      const activeSt = settings.activeStore && settings.activeStore !== 'ALL' ? settings.activeStore : '';
+      openDupBtn.textContent = (activeSt && dupStore !== activeSt) ? `Copy to ${activeSt}` : 'Open existing';
+    }
     box.dataset.dupSku = dup.sku;
     box.hidden = false;
   }
@@ -1336,10 +1342,11 @@
       }
     }
     if (openBtn) {
-      openBtn.className = isCrossStore ? 'btn btn-full' : 'btn btn-primary btn-full';
+      openBtn.hidden = isCrossStore;
+      openBtn.className = 'btn btn-primary btn-full';
       openBtn.textContent = fromInventory
-        ? (isCrossStore ? `✎ Edit ${pStore} Original` : '✎ Edit / Update Stock')
-        : (isCrossStore ? `✎ Edit ${pStore} Original Instead` : '✓ Yes, Same Product — Add Stock / Edit');
+        ? '✎ Edit / Update Stock'
+        : '✓ Yes, Same Product — Add Stock / Edit';
     }
     $('#btn-prev-dup').hidden = isCrossStore && !fromInventory;
     $('#btn-prev-dup').textContent = fromInventory
@@ -1430,7 +1437,7 @@
   }
 
   async function findCandidateMatches() {
-    const all = [...mem.values()];
+    const all = activeStoreList();
     const sigs = new Map();
     for (const p of all) {
       const first = allPhotosOf(p)[0];
@@ -1441,6 +1448,7 @@
     for (let i = 0; i < all.length; i++) {
       for (let j = i + 1; j < all.length; j++) {
         const a = all[i], b = all[j];
+        if (storeOf(a).toLowerCase() !== storeOf(b).toLowerCase()) continue;
         if (dismissedDupPairs.has(pairKey(a.sku, b.sku))) continue;
 
         const reasons = [];
@@ -2437,6 +2445,12 @@
   async function openForEdit(sku, force = false, startStep = 2) {
     const p = mem.get(sku);
     if (!p) return;
+    const activeSt = settings.activeStore && settings.activeStore !== 'ALL' ? settings.activeStore : '';
+    const pStore = storeOf(p);
+    if (activeSt && pStore.toLowerCase() !== activeSt.toLowerCase()) {
+      showToast(`"${p.name}" belongs to ${pStore} — switch to ${pStore} to edit it, or copy it to ${activeSt}.`, 4500);
+      return;
+    }
     if (!force && hasDraftData(cur) && !await confirmDialog('Replace the unsaved draft you are working on?', { title: 'Replace Draft', okText: 'Replace' })) {
       return;
     }
@@ -3706,13 +3720,22 @@
     $('#sel-store').addEventListener('change', (e) => {
       settings.activeStore = e.target.value;
       saveSettings();
-      if (!cur.orig && settings.activeStore !== 'ALL') {
-        cur.store = settings.activeStore;
+      if (settings.activeStore !== 'ALL') {
+        if (cur.orig && storeOf(cur).toLowerCase() !== settings.activeStore.toLowerCase()) {
+          const prevStore = storeOf(cur);
+          cur = blankDraft(cur.type);
+          captureStep = 1;
+          showToast(`Switched to ${settings.activeStore} — closed ${prevStore} item so you don't edit the wrong store.`, 4500);
+        } else {
+          cur.store = settings.activeStore;
+          showToast(`Switched to ${settings.activeStore} store`);
+        }
+      } else {
+        showToast('Viewing All Stores');
       }
       renderHeaderStats();
       if (activeTab === 'inventory') renderInventory();
       else renderCapture();
-      showToast(settings.activeStore === 'ALL' ? 'Viewing All Stores' : `Switched to ${settings.activeStore} store`);
     });
 
     $('#f-store').addEventListener('change', (e) => {
@@ -4011,10 +4034,12 @@
         e.preventDefault();
         const codeRaw = (cur.barcode || '').trim();
         if (codeRaw) {
-          const exact = [...mem.values()].find((p) =>
+          const activeSt = settings.activeStore && settings.activeStore !== 'ALL' ? settings.activeStore : '';
+          const matches = [...mem.values()].filter((p) =>
             p.sku !== cur.orig &&
             ((p.barcode && codesMatchExact(p.barcode, codeRaw)) || codesMatchExact(p.sku, codeRaw))
           );
+          const exact = (activeSt && matches.find((p) => storeOf(p).toLowerCase() === activeSt.toLowerCase())) || matches[0];
           if (exact && !cur.name.trim()) {
             openProductPreview(exact.sku);
             return;
