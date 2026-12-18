@@ -217,6 +217,7 @@ async function serializeForFirestore(rec, uid) {
     price: String(rec.price || '').slice(0, 32),
     costPrice: String(rec.costPrice || '').slice(0, 32),
     location: String(rec.location || '').slice(0, 120),
+    store: String(rec.store || '').slice(0, 64),
     barcode: String(rec.barcode || '').slice(0, 120),
     gender: String(rec.gender || '').slice(0, 32),
     material: String(rec.material || '').slice(0, 120),

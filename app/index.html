@@ -40,6 +40,11 @@
         </div>
       </div>
       <div class="topbar-actions">
+        <select id="sel-store" class="store-pill-select" aria-label="Active store branch" title="Switch store branch">
+          <option value="Surulere">🏬 Surulere</option>
+          <option value="Lekki">🏬 Lekki</option>
+          <option value="ALL">🏬 All Stores</option>
+        </select>
         <button type="button" class="cloud-pill" id="btn-cloud" aria-label="Cloud Sync and Account" title="Firebase Cloud Sync">
           <span class="cloud-dot" id="cloud-dot" aria-hidden="true"></span>
           <span id="cloud-lbl">Cloud</span>
@@ -199,9 +204,13 @@
               </div>
             </div>
             <div class="field">
-              <label for="f-location">Shelf / location</label>
-              <input id="f-location" list="dl-locs" placeholder="e.g. Left 1 · R3" autocomplete="off">
+              <label for="f-store">Store / Branch</label>
+              <select id="f-store" aria-label="Store or branch"></select>
             </div>
+          </div>
+          <div class="field blitz-hide">
+            <label for="f-location">Shelf / location</label>
+            <input id="f-location" list="dl-locs" placeholder="e.g. Left 1 · R3" autocomplete="off">
           </div>
           <div class="dup-warn" id="sku-dup-warn" hidden role="status" style="margin-top:-4px;margin-bottom:10px">
             <span id="sku-dup-text"></span>
@@ -212,7 +221,7 @@
             <summary>More details (Gender, Material, Condition, Notes)</summary>
             <div class="more-body">
               <div class="field">
-                <label>Gender</label>
+                <span class="field-lbl">Gender</span>
                 <div class="chips" id="gender-chips"></div>
               </div>
               <div class="grid-2">
@@ -487,6 +496,17 @@
     </div>
 
     <div class="set-sec">
+      <h3>🏬 Store / Branch</h3>
+      <p class="mut small-hint">Keep Surulere and Lekki stock separate. Existing untagged items automatically count under <strong>Surulere</strong>.</p>
+      <div class="row-inline" style="margin-bottom:8px">
+        <input id="set-new-store" placeholder="Add branch (e.g. Abuja)" autocomplete="off">
+        <button type="button" class="btn btn-sm" id="btn-add-store">＋ Add Store</button>
+      </div>
+      <div class="chips" id="set-stores-chips" style="margin-bottom:8px"></div>
+      <button type="button" class="btn btn-sm" id="btn-tag-surulere">Tag all untagged items → Surulere</button>
+    </div>
+
+    <div class="set-sec">
       <h3>Backup &amp; Restore</h3>
       <p class="mut small-hint">Open a Stock Studio ZIP or older Shoe Stock ZIP to selectively pick which products or shelves to import.</p>
       <div class="row-inline">
@@ -554,7 +574,7 @@
       <p class="mut small-hint">Snap 1 photo and let Google Gemini generate missing product views or auto-fill details. Stored locally on this device only. (Works live in Chrome/PWA; for offline APK, use <code>ai_studio.py</code> on your exported ZIP.)</p>
       <div class="field">
         <label for="set-ai-key">Gemini API key (from aistudio.google.com)</label>
-        <input id="set-ai-key" type="password" placeholder="AIza..." autocomplete="off">
+        <input id="set-ai-key" type="text" class="api-key-in" placeholder="AIza..." autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
       </div>
       <div class="grid-2">
         <div class="field">
@@ -601,7 +621,7 @@
         <input id="nt-name" placeholder="e.g. Perfumes, Shirts, Suits, Caps, Socks" autocomplete="off" required>
       </div>
       <div class="field">
-        <label>Icon</label>
+        <label for="nt-icon">Icon</label>
         <div class="chips" id="nt-icon-chips"></div>
         <input id="nt-icon" placeholder="Emoji icon (e.g. 👕)" maxlength="4" style="margin-top:4px">
       </div>

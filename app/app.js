@@ -189,7 +189,8 @@
     'Stainless Steel', 'Gold-Plated', 'Silver', 'Beaded', 'Canvas', 'Mesh', 'Rubber', 'Synthetic'
   ];
 
-  const TEXT_FIELDS = ['name', 'sku', 'category', 'brand', 'price', 'costPrice', 'location', 'barcode', 'material', 'condition', 'notes'];
+  const DEFAULT_STORES = ['Surulere', 'Lekki'];
+  const TEXT_FIELDS = ['name', 'sku', 'category', 'brand', 'price', 'costPrice', 'location', 'store', 'barcode', 'material', 'condition', 'notes'];
 
   /* ==================== HELPERS ==================== */
   const $ = (s) => document.querySelector(s);
@@ -199,6 +200,12 @@
   const num = (v) => { const n = parseFloat(String(v || '').replace(/[^\d.-]/g, '')); return Number.isFinite(n) ? n : NaN; };
   const stamp = () => new Date().toISOString().slice(0, 10);
   const typeOf = (id) => TYPES[id] || TYPES.accessories;
+  const storeOf = (p) => (p && p.store ? String(p.store).trim() : '') || 'Surulere';
+  const activeStoreList = () => {
+    const all = [...mem.values()];
+    if (!settings.activeStore || settings.activeStore === 'ALL') return all;
+    return all.filter((p) => storeOf(p).toLowerCase() === settings.activeStore.toLowerCase());
+  };
 
   function mkVariant(color = '', location = '') {
     return { color, location, qty: 1, sizes: [], photos: {}, aiSlots: [] };
@@ -206,27 +213,31 @@
 
   function blankDraft(typeId = 'shoes') {
     const t = typeOf(typeId);
+    const defStore = (settings.activeStore && settings.activeStore !== 'ALL') ? settings.activeStore : 'Surulere';
     return {
       type: t.id,
       sizeMode: t.defaultMode,
       preset: t.defaultPreset,
       name: '', sku: '', skuManual: false,
       category: '', brand: '', price: '', costPrice: '',
-      location: '', barcode: '', gender: '', material: '', condition: '', notes: '',
+      location: '', store: defStore, barcode: '', gender: '', material: '', condition: '', notes: '',
       variants: [mkVariant('')],
       vi: 0,
       orig: null
     };
   }
 
-  function nextAutoSku(typeId, excludeSku = null, productName = '') {
+  function nextAutoSku(typeId, excludeSku = null, productName = '', storeName = '') {
     const used = new Set([...mem.keys()].filter((k) => k !== excludeSku).map((k) => k.toLowerCase()));
+    const st = (storeName || (settings.activeStore !== 'ALL' ? settings.activeStore : 'Surulere') || 'Surulere').trim();
+    const tag = st.toLowerCase() !== 'surulere' ? cleanCode(st).slice(0, 3).toUpperCase() : '';
     const fromName = cleanCode(productName);
     if (fromName) {
-      if (!used.has(fromName.toLowerCase())) return fromName;
+      const base = (tag && used.has(fromName.toLowerCase())) ? `${fromName}-${tag}` : fromName;
+      if (!used.has(base.toLowerCase())) return base;
       let n = 2;
-      while (used.has(`${fromName}-${n}`.toLowerCase())) n++;
-      return `${fromName}-${n}`;
+      while (used.has(`${base}-${n}`.toLowerCase())) n++;
+      return `${base}-${n}`;
     }
     const prefix = typeOf(typeId).prefix;
     let n = 1;
@@ -345,7 +356,9 @@
     aiModel: 'gemini-nano-banana-2.1',
     aiStyle: 'white',
     cldCloud: 'qgzcnhlv',
-    cldPreset: 'stock_studio'
+    cldPreset: 'stock_studio',
+    activeStore: 'Surulere',
+    stores: ['Surulere', 'Lekki']
   };
   let settings = { ...DEFAULT_SETTINGS };
 
@@ -355,6 +368,11 @@
       if (raw) {
         const parsed = JSON.parse(raw);
         settings = { ...DEFAULT_SETTINGS, ...parsed };
+        if (!Array.isArray(settings.stores) || !settings.stores.length) settings.stores = [...DEFAULT_STORES];
+        for (const ds of DEFAULT_STORES) {
+          if (!settings.stores.some((s) => s.toLowerCase() === ds.toLowerCase())) settings.stores.push(ds);
+        }
+        if (!settings.activeStore) settings.activeStore = 'Surulere';
         // Ensure pre-configured Cloudinary defaults are not wiped by older empty saved values
         if (!settings.cldCloud) settings.cldCloud = DEFAULT_SETTINGS.cldCloud;
         if (!settings.cldPreset) settings.cldPreset = DEFAULT_SETTINGS.cldPreset;
@@ -799,10 +817,36 @@
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
 
+  function allKnownStores() {
+    const fromProds = [...mem.values()].map((p) => (p.store || '').trim()).filter(Boolean);
+    return uniq([...DEFAULT_STORES, ...(settings.stores || []), ...fromProds]);
+  }
+
+  function renderStoreSelects() {
+    const stores = allKnownStores();
+    const top = $('#sel-store');
+    if (top) {
+      top.innerHTML = stores.map((s) => `<option value="${esc(s)}">🏬 ${esc(s)}</option>`).join('') +
+        `<option value="ALL">🏬 All Stores</option>`;
+      top.value = (settings.activeStore === 'ALL' || stores.includes(settings.activeStore)) ? settings.activeStore : 'Surulere';
+      top.classList.toggle('is-lekki', top.value.toLowerCase() === 'lekki');
+      top.classList.toggle('is-all', top.value === 'ALL');
+    }
+    const fStore = $('#f-store');
+    if (fStore) {
+      fStore.innerHTML = stores.map((s) => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
+      const want = (cur.store && stores.includes(cur.store)) ? cur.store : (settings.activeStore !== 'ALL' ? settings.activeStore : 'Surulere');
+      cur.store = want;
+      fStore.value = want;
+    }
+  }
+
   function renderHeaderStats() {
-    const all = [...mem.values()];
+    renderStoreSelects();
+    const all = activeStoreList();
     const totalUnits = all.reduce((a, p) => a + productUnits(p), 0);
-    $('#hdr-stats').textContent = `${all.length} product${all.length === 1 ? '' : 's'} · ${totalUnits} in stock`;
+    const stLbl = (!settings.activeStore || settings.activeStore === 'ALL') ? '' : `${settings.activeStore} · `;
+    $('#hdr-stats').textContent = `${stLbl}${all.length} product${all.length === 1 ? '' : 's'} · ${totalUnits} in stock`;
     $('#tab-count').textContent = all.length;
   }
 
@@ -1605,7 +1649,7 @@
 
     // Form fields (auto-form SKU from product name unless manually entered)
     if (!cur.skuManual && !cur.orig) {
-      cur.sku = cur.name.trim() ? nextAutoSku(cur.type, null, cur.name) : '';
+      cur.sku = cur.name.trim() ? nextAutoSku(cur.type, null, cur.name, cur.store) : '';
     }
     $('#f-name').value = cur.name;
     $('#f-sku').value = cur.sku;
@@ -1615,6 +1659,7 @@
     $('#f-price').value = cur.price;
     $('#f-cost').value = cur.costPrice;
     $('#f-location').value = cur.location;
+    renderStoreSelects();
     $('#f-barcode').value = cur.barcode;
     $('#f-material').value = cur.material;
     $('#f-condition').value = cur.condition;
@@ -2193,7 +2238,7 @@
 
   function renderInventory() {
     renderHeaderStats();
-    const all = [...mem.values()];
+    const all = activeStoreList();
     const totalUnits = all.reduce((a, p) => a + productUnits(p), 0);
     const totalPhotos = all.reduce((a, p) => a + allPhotosOf(p).length, 0);
     const totalValue = all.reduce((a, p) => {
@@ -2310,6 +2355,7 @@
           </div>
           <div class="inv-meta">${meta}</div>
           <div class="inv-tags">
+            ${settings.activeStore === 'ALL' ? `<span class="tag tag-ac">🏬 ${esc(storeOf(p))}</span>` : ''}
             <span class="tag ${qty > 0 ? 'tag-stock' : 'tag-zero'}">${qty} ${unitLbl}</span>
             ${shelfTag}
             <span class="tag">${p.variants.length} var</span>
@@ -2345,6 +2391,7 @@
       price: p.price,
       costPrice: p.costPrice || '',
       location: p.location,
+      store: storeOf(p),
       barcode: p.barcode,
       gender: p.gender || '',
       material: p.material || '',
@@ -2521,14 +2568,15 @@
   function buildInventoryCsv() {
     const rows = [[
       'SKU', 'Name', 'Type', 'Category', 'Brand', 'Gender', 'Material', 'Condition',
-      'Cost Price', 'Selling Price', 'Margin %', 'Location', 'Barcode', 'Notes',
+      'Cost Price', 'Selling Price', 'Margin %', 'Store', 'Location', 'Barcode', 'Notes',
       'Variant / Colour', 'Sizing Mode', 'Size', 'Qty', 'Unit', 'Photo Files'
     ]];
 
-    for (const p of mem.values()) {
+    for (const p of activeStoreList()) {
       const t = typeOf(p.type);
       const pr = num(p.price), co = num(p.costPrice);
       const margin = (!Number.isNaN(pr) && !Number.isNaN(co) && pr > 0) ? `${Math.round(((pr - co) / pr) * 100)}%` : '';
+      const pStore = storeOf(p);
 
       for (const v of p.variants) {
         const photoPaths = slotOrderFor(p, v).filter((s) => v.photos[s]).map((s) => photoRelPath(p, v, s)).join(' | ');
@@ -2536,7 +2584,7 @@
         if (p.sizeMode === 'onesize') {
           rows.push([
             p.sku, p.name, t.label, p.category, p.brand, p.gender, p.material, p.condition,
-            p.costPrice, p.price, margin, vLoc, p.barcode, p.notes,
+            p.costPrice, p.price, margin, pStore, vLoc, p.barcode, p.notes,
             v.color, 'One Size', 'One Size', variantUnits(v, 'onesize'), t.units, photoPaths
           ]);
         } else {
@@ -2545,7 +2593,7 @@
             const sLoc = (s.location || vLoc || '').trim();
             rows.push([
               p.sku, p.name, t.label, p.category, p.brand, p.gender, p.material, p.condition,
-              p.costPrice, p.price, margin, sLoc, p.barcode, p.notes,
+              p.costPrice, p.price, margin, pStore, sLoc, p.barcode, p.notes,
               v.color, 'Sized', s.size, s.qty, t.units, photoPaths
             ]);
           }
@@ -2570,11 +2618,12 @@
       'Categories', 'Images', 'Parent',
       'Attribute 1 name', 'Attribute 1 value(s)', 'Attribute 1 visible', 'Attribute 1 global',
       'Attribute 2 name', 'Attribute 2 value(s)', 'Attribute 2 visible', 'Attribute 2 global',
-      'Meta: _cost_price', 'Meta: _shelf_location', 'Meta: _barcode', 'Meta: _brand', 'Meta: _material', 'Meta: _gender', 'Meta: _condition'
+      'Meta: _cost_price', 'Meta: _store', 'Meta: _shelf_location', 'Meta: _barcode', 'Meta: _brand', 'Meta: _material', 'Meta: _gender', 'Meta: _condition'
     ]];
 
-    for (const p of mem.values()) {
+    for (const p of activeStoreList()) {
       const t = typeOf(p.type);
+      const pStore = storeOf(p);
       const catStr = p.category ? `${t.label} > ${p.category}` : t.label;
       const shortDesc = [p.brand, p.material, p.gender, p.condition].filter(Boolean).join(' · ');
       const allImgs = [];
@@ -2596,7 +2645,7 @@
           catStr, allImgs.join(', '), '',
           hasMultiVar ? 'Colour' : '', p.variants[0].color || '', hasMultiVar ? 1 : '', hasMultiVar ? 1 : '',
           '', '', '', '',
-          p.costPrice, p.location, p.barcode, p.brand, p.material, p.gender, p.condition
+          p.costPrice, pStore, p.location, p.barcode, p.brand, p.material, p.gender, p.condition
         ]);
         continue;
       }
@@ -2612,7 +2661,7 @@
         catStr, allImgs.join(', '), '',
         useColorAttr ? 'Colour' : '', useColorAttr ? colorVals.join(', ') : '', useColorAttr ? 1 : '', useColorAttr ? 1 : '',
         hasSizes ? 'Size' : '', hasSizes ? sizeVals.join(', ') : '', hasSizes ? 1 : '', hasSizes ? 1 : '',
-        p.costPrice, p.location, p.barcode, p.brand, p.material, p.gender, p.condition
+        p.costPrice, pStore, p.location, p.barcode, p.brand, p.material, p.gender, p.condition
       ]);
 
       // Child variation rows (aggregate same Colour+Size across multiple shelves so WooCommerce SKUs stay unique)
@@ -2648,7 +2697,7 @@
             '', vImgs, p.sku,
             useColorAttr ? 'Colour' : '', useColorAttr ? vColor : '', '', useColorAttr ? 1 : '',
             hasSizes ? 'Size' : '', hasSizes ? e.size : '', '', hasSizes ? 1 : '',
-            p.costPrice, e.loc, '', '', '', '', ''
+            p.costPrice, pStore, e.loc, '', '', '', '', ''
           ]);
         }
       }
@@ -2707,7 +2756,8 @@
   }
 
   async function exportZip() {
-    if (!mem.size) return showToast('Nothing saved to export yet.');
+    const expList = activeStoreList();
+    if (!expList.length) return showToast('Nothing saved in this store to export yet.');
     if (!window.JSZip) return showToast('ZIP library not loaded.');
     showToast('Building ZIP archive…', 8000);
 
@@ -2717,7 +2767,7 @@
       z.file('woocommerce.csv', buildWooCsv());
 
       const backupProducts = [];
-      for (const p of mem.values()) {
+      for (const p of expList) {
         const variantsMeta = [];
         for (const v of p.variants) {
           const photoMap = {};
@@ -2741,7 +2791,7 @@
         backupProducts.push({
           sku: p.sku, ts: p.ts, type: p.type, sizeMode: p.sizeMode,
           name: p.name, category: p.category, brand: p.brand,
-          price: p.price, costPrice: p.costPrice, location: p.location,
+          price: p.price, costPrice: p.costPrice, location: p.location, store: storeOf(p),
           barcode: p.barcode, gender: p.gender, material: p.material,
           condition: p.condition, notes: p.notes,
           variants: variantsMeta
@@ -2751,13 +2801,15 @@
       z.file('backup.json', JSON.stringify({
         app: 'stock-studio',
         version: 2,
+        store: settings.activeStore || 'Surulere',
         exportedAt: new Date().toISOString(),
         customTaxonomy,
         products: backupProducts
       }, null, 2));
 
       const blob = await z.generateAsync({ type: 'blob' });
-      await saveFile(`stock-studio-${stamp()}.zip`, blob);
+      const stSlug = settings.activeStore && settings.activeStore !== 'ALL' ? `-${cleanCode(settings.activeStore).toLowerCase()}` : '';
+      await saveFile(`stock-studio${stSlug}-${stamp()}.zip`, blob);
     } catch (e) {
       console.error(e);
       showToast('Failed to build ZIP archive.');
@@ -3506,6 +3558,73 @@
       document.querySelector('.export-card').scrollIntoView({ behavior: 'smooth' });
     });
 
+    function renderStoresSettings() {
+      const box = $('#set-stores-chips');
+      if (!box) return;
+      const stores = allKnownStores();
+      box.innerHTML = stores.map((s) => `<button type="button" class="chip ${settings.activeStore === s ? 'on' : ''}" data-pick-store="${esc(s)}">🏬 ${esc(s)}</button>`).join('');
+    }
+
+    $('#sel-store').addEventListener('change', (e) => {
+      settings.activeStore = e.target.value;
+      saveSettings();
+      if (!cur.orig && settings.activeStore !== 'ALL') {
+        cur.store = settings.activeStore;
+      }
+      renderHeaderStats();
+      if (activeTab === 'inventory') renderInventory();
+      else renderCapture();
+      showToast(settings.activeStore === 'ALL' ? 'Viewing All Stores' : `Switched to ${settings.activeStore} store`);
+    });
+
+    $('#f-store').addEventListener('change', (e) => {
+      cur.store = e.target.value;
+      if (!cur.skuManual && !cur.orig && cur.name.trim()) {
+        cur.sku = nextAutoSku(cur.type, null, cur.name, cur.store);
+        $('#f-sku').value = cur.sku;
+      }
+      markDirty();
+    });
+
+    $('#btn-add-store').addEventListener('click', () => {
+      const v = ($('#set-new-store').value || '').trim();
+      if (!v) return;
+      if (!settings.stores.some((s) => s.toLowerCase() === v.toLowerCase())) {
+        settings.stores.push(v);
+      }
+      settings.activeStore = v;
+      saveSettings();
+      $('#set-new-store').value = '';
+      renderStoresSettings();
+      renderHeaderStats();
+      showToast(`Added "${v}" store!`);
+    });
+
+    $('#set-stores-chips').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-pick-store]');
+      if (!btn) return;
+      settings.activeStore = btn.dataset.pickStore;
+      saveSettings();
+      renderStoresSettings();
+      renderHeaderStats();
+      if (activeTab === 'inventory') renderInventory();
+      else renderCapture();
+    });
+
+    $('#btn-tag-surulere').addEventListener('click', async () => {
+      let cnt = 0;
+      for (const p of mem.values()) {
+        if (!p.store) {
+          p.store = 'Surulere';
+          await dbPut(p, false);
+          cnt++;
+        }
+      }
+      renderHeaderStats();
+      if (activeTab === 'inventory') renderInventory();
+      showToast(cnt ? `Tagged ${cnt} untagged products as Surulere!` : 'All products already have a store tag.');
+    });
+
     $('#btn-settings').addEventListener('click', () => {
       $('#set-currency').value = settings.currency;
       $('#set-photo-quality').value = settings.photoQuality;
@@ -3517,6 +3636,7 @@
       $('#set-ai-model').value = settings.aiModel || 'gemini-nano-banana-2.1';
       $('#set-ai-style').value = settings.aiStyle || 'white';
       renderThemeButtons();
+      renderStoresSettings();
       renderCustomTaxonomySettings();
       $('#dlg-settings').showModal();
     });
@@ -3777,7 +3897,7 @@
     });
     $('#btn-gen-sku').addEventListener('click', () => {
       cur.skuManual = false;
-      cur.sku = nextAutoSku(cur.type, cur.orig, cur.name);
+      cur.sku = nextAutoSku(cur.type, cur.orig, cur.name, cur.store);
       $('#f-sku').value = cur.sku;
       renderSkuDuplicateWarning();
       markDirty();
@@ -4283,6 +4403,7 @@
         price: cur.price.trim(),
         costPrice: cur.costPrice.trim(),
         location: cur.location.trim(),
+        store: (cur.store || (settings.activeStore !== 'ALL' ? settings.activeStore : 'Surulere')).trim(),
         barcode: cur.barcode.trim(),
         gender: cur.gender,
         material: canon(cur.material, [...DEFAULT_MATERIALS, ...P.map((p) => p.material)]),

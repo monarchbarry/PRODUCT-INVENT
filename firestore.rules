@@ -24,6 +24,7 @@ rules_version = '2';
 //   - gender: string (optional, 0..32 chars) - target gender
 //   - material: string (optional, 0..120 chars) - material composition
 //   - condition: string (optional, 0..64 chars) - item condition
+//   - store: string (optional, 0..64 chars) - store/branch name (e.g., Surulere, Lekki)
 //   - notes: string (optional, 0..4000 chars) - freeform product notes
 //   - variants: list<map> (required, 1..40 items) - color/size/photo variants
 //   - updatedBy: string (required, must equal request.auth.uid) - writer UID
@@ -116,7 +117,7 @@ service cloud.firestore {
       return hasOnlyAllowedFields(data, [
                'sku', 'ts', 'type', 'sizeMode', 'name',
                'category', 'brand', 'price', 'costPrice', 'location',
-               'barcode', 'gender', 'material', 'condition', 'notes',
+               'barcode', 'gender', 'material', 'condition', 'store', 'notes',
                'variants', 'updatedBy'
              ]) &&
              hasRequiredFields(data, [
@@ -138,6 +139,7 @@ service cloud.firestore {
              isValidOptionalString(data, 'costPrice', 32) &&
              isValidOptionalString(data, 'gender', 32) &&
              isValidOptionalString(data, 'condition', 64) &&
+             isValidOptionalString(data, 'store', 64) &&
              isValidOptionalString(data, 'notes', 4000) &&
              isValidList(data.variants, 1, 40) &&
              data.variants[0] is map &&

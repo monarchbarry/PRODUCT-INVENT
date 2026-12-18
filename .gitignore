@@ -11,6 +11,10 @@ __pycache__/
 # Local exports & AI batch outputs
 *.zip
 *_photos/
+Stoke Surulere/
+reconcile_surulere.py
+accessories_studio.py
+.venv/
 
 # Firebase CLI local logs/cache
 .firebase/
